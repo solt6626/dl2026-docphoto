@@ -1,7 +1,7 @@
 # Base image already carries Python 3.11, PyTorch 2.4.1 and CUDA 12.4, so we
 # never reinstall torch: matching a CUDA build to a driver by hand is the most
 # common way to lose an afternoon.
-FROM pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime
+FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 
