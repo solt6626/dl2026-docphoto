@@ -49,4 +49,27 @@ def build_splits(df: pd.DataFrame, group_column: str = "group_strict", val_fract
     looks like. Together they cover every row exactly once, and no value of
     `group_column` is on both sides.
     """
-    raise NotImplementedError("TASK 1: the grouped split")
+
+    """Hold out whole groups until at least val_fraction of rows are in validation."""
+    
+    groups = np.sort(df[group_column].unique())
+    np.random.default_rng(seed).shuffle(groups)
+
+    group_values = df[group_column].to_numpy()
+    val_groups = []
+    val_count = 0
+    target_count = val_fraction * len(df)
+
+    for group in groups:
+        val_groups.append(group)
+        val_count += np.count_nonzero(group_values == group)
+
+        if val_count >= target_count:
+            break
+
+    val_mask = np.isin(group_values, val_groups)
+    val_idx = np.flatnonzero(val_mask)
+    train_idx = np.flatnonzero(~val_mask)
+
+    return train_idx, val_idx
+    
