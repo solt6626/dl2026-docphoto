@@ -54,11 +54,15 @@ def to_tensor(a, device: str) -> torch.Tensor:
     return torch.as_tensor(np.asarray(a, dtype=np.float32), device=device)
 
 
-# --------------------------------------------------------------- your part
+# ---------------------------------------------------------------
 
 def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
     """TASK 3. The optimiser, using cfg['train']['lr'] and cfg['train']['weight_decay']."""
-    raise NotImplementedError("TASK 3: choose the optimiser")
+    return torch.optim.Adam(
+        model.parameters(),
+        lr=cfg["train"]["lr"],
+        weight_decay=cfg["train"]["weight_decay"],
+    )
 
 
 def train_epoch(model: torch.nn.Module, optimizer: torch.optim.Optimizer, loss_fn: torch.nn.Module,
@@ -69,7 +73,22 @@ def train_epoch(model: torch.nn.Module, optimizer: torch.optim.Optimizer, loss_f
     run is reproducible, step the optimiser once per minibatch, and return the
     mean training loss over the epoch, weighted by minibatch size.
     """
-    raise NotImplementedError("TASK 4: the minibatch loop")
+    model.train()
+    order = torch.randperm(len(X), generator=generator)
+    total_loss = 0.0
+
+    for start in range(0, len(X), batch_size):
+        idx = order[start:start + batch_size].to(X.device)
+        xb, yb = X[idx], y[idx]
+
+        optimizer.zero_grad()
+        loss = loss_fn(model(xb), yb)
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item() * len(idx)
+
+    return total_loss / len(X)
 
 
 def predict(model: torch.nn.Module, X: torch.Tensor, batch_size: int = 1024) -> np.ndarray:
@@ -78,15 +97,23 @@ def predict(model: torch.nn.Module, X: torch.Tensor, batch_size: int = 1024) -> 
     Evaluation mode, no gradients, and it must give the same answer for a row
     whether that row is predicted alone or inside a batch.
     """
-    raise NotImplementedError("TASK 5: inference")
+    model.eval()
+    predictions = []
+
+    with torch.no_grad():
+        for start in range(0, len(X), batch_size):
+            predictions.append(model(X[start:start + batch_size]).cpu().numpy())
+
+    return np.concatenate(predictions) if predictions else np.empty(0, dtype=np.float32)
 
 
 def validate(model: torch.nn.Module, X_val: torch.Tensor, y_val: np.ndarray, ok: np.ndarray) -> float:
     """TASK 6. RMSE on the validation rows where `ok` is True (the scoreable ones)."""
-    raise NotImplementedError("TASK 6: validation")
+    pred = predict(model, X_val)
+    return rmse(y_val[ok], pred[ok])
 
 
-# ------------------------------------------------------------------ given
+# ------------------------------------------------------------------ 
 
 def train_mlp(cfg: dict, X: np.ndarray, df: pd.DataFrame, train_idx: np.ndarray, val_idx: np.ndarray,
               device: str | None = None, tags: list[str] | None = None, log=print) -> dict:
