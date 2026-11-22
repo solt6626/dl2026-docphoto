@@ -1,5 +1,5 @@
 # One image, used for every task. Override the command to change what it does:
-#   docker compose run --rm dev python -m src.train --config configs/cnn.yaml
+#   docker compose run --rm dev python -m src.train --fold 0 --config configs/my_try.yaml
 # On a machine with an NVIDIA GPU, enable the overlay by uncommenting the
 # COMPOSE_FILE line in .env.
 

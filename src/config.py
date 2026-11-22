@@ -1,20 +1,33 @@
-"""The few settings every script shares.
+"""The config, and what every run sets up first: the seed, the device, the mixed precision."""
+from __future__ import annotations
 
-Paths to data and hyperparameters belong in the YAML configs, so that an
-experiment is described by one file rather than by whatever was typed on the
-command line at the time. This module holds only what never changes.
-"""
+import random
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+import numpy as np
+import torch
+import yaml
 
-# The target is continuous on [0, 1]; the competition metric is RMSE.
-TARGET = "usability"
-SEED = 42
+ROOT = Path(__file__).resolve().parent.parent
 
-# The validation split has its own seed. It is part of how you measure, not of
-# what you train: rerunning a model with another SEED to see its run-to-run
-# variance must leave the validation photographs where they are. With the
-# procedure in data/splits.py this value holds out strict unit 4: receipts and
-# tables, about a fifth of the rows, both families still present in training.
-SPLIT_SEED = 3
+
+def load_config(path: str | Path = ROOT / "configs" / "reference.yaml") -> dict:
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def seed_everything(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def device() -> torch.device:
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def autocast(dev: torch.device, enabled: bool = True):
+    """bfloat16 on a GPU that has it (Ampere and later); full precision everywhere else."""
+    on = enabled and dev.type == "cuda" and torch.cuda.is_bf16_supported()
+    return torch.autocast(dev.type, dtype=torch.bfloat16, enabled=on)

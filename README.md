@@ -1,295 +1,329 @@
-# Lab 3 — a baseline and a first network
+# The reference solution
 
-This folder is the project template with the plumbing filled in: a data
-loader, a resize cache, a pixel table, seven handcrafted features, a
-gradient-boosting baseline, Weights & Biases logging and the skeleton of a
-training script. Six places are left for you, marked `TASK` in the source:
-the grouped split, an MLP on raw pixels, the optimiser, the minibatch loop,
-prediction and validation. The notebook `notebooks/lab3_baseline.ipynb` walks
-through them in 90 minutes.
+This is the model behind the **Reference solution** line on the leaderboard of
+the **Snap or Retake: Document Photo Usability** competition, and a repository
+you can start the competition from. It is lab 4's network with a setting from
+lab 4 that works well enough, trained on all the training photographs: a small
+convolutional network of 25 thousand weights, trained from scratch on grey
+768 × 768 px pages. About four hundred lines of Python.
 
-By the end of the lab this folder is your project repository, public on
-GitHub, with the lab solved and committed. The project description has the
-rules; the rest of this README has the infrastructure.
+**Using it is a suggestion, not a requirement.** You may build on your lab
+repositories, on the course template or on anything else you write. Whatever
+you build on, the reference is the starting point you are measured from: the
+signature line below is defined by its score, and the first row of your
+experiment log is the reference, scored on the same four folds as everything
+after it (`assign_folds` in `src/data.py`).
 
-## Before the lab
+For the signature you improve on the reference in at least four validated
+steps, and your selected submission must reach a private RMSE at least 25 %
+below the reference's, that is **0.157 or lower** (`practices/README.md`,
+section 6).
 
-Do these at home. In class they cost the hour.
+| RMSE | 4-fold CV by `group_strict` | public leaderboard | private leaderboard |
+|---|---|---|---|
+| constant (the training mean, 0.748) | 0.230 | 0.280 | 0.275 |
+| **this reference** | **0.194** | **0.216** | **0.210** |
+| the signature line | | | 0.157 |
 
-**1. Docker and the environment.**
+**The leaderboard numbers are higher than the cross-validation ones, for every
+model.** The test pages are new layouts photographed with other phones in other
+rooms, and their labels are more spread out: even the constant does worse
+there. Compare your models with each other on the folds; the leaderboard tells
+you where you stand, not which of two close variants is better.
+
+One run takes about 2 minutes on an NVIDIA RTX 3500 Ada laptop GPU and about
+20 minutes on **four laptop CPU cores**, so the reference itself needs no GPU.
+What you build on it probably will (see [below](#without-a-gpu-of-your-own)).
+
+## Set it up
+
+This folder is lab 3's Docker environment plus the reference code. How you
+keep it in git is up to you: a new repository of its own (the simplest, and
+what the commands below do), or a separate branch of a repository you already
+have. Whichever you choose, the repository you hand in must have **only your
+solution on its `main` branch** ([What you hand in](#what-you-hand-in)).
 
 ```bash
-cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
-docker compose build
-docker compose run --rm dev python scripts/check_env.py
-```
-
-If your machine has an NVIDIA GPU, uncomment the `COMPOSE_FILE` line for your
-operating system in `.env`. Today's lab runs fine on a CPU.
-
-**2. Weights & Biases.** Sign up or log in at https://wandb.ai, then copy your
-API key from **https://wandb.ai/authorize** and paste it into `.env` after
-`WANDB_API_KEY=`. Without a key your runs go to an anonymous account; that
-works for today, not for the semester. Never commit `.env`.
-
-**3. The training data.** It is a private Kaggle dataset, about 800 MB. The
-link is on the lab slides and on Moodle. **Do not share the link and do not
-re-upload the photographs anywhere**: they are your classmates' photographs and
-for this course only.
-
-Log in to Kaggle with the one account you will use for the whole semester,
-open the link, press **Download**, and unpack the ZIP into this repository so
-that `data/raw/train.csv` and `data/raw/train/` (1841 `.jpg` files) exist:
-
-```bash
-unzip ~/Downloads/archive.zip -d data/raw                                    # Linux, macOS
+git -C <course> pull                                           # Linux, macOS, Git Bash
+cp -r <course>/reference_solution ~/snap-or-retake
+cd ~/snap-or-retake
+git init && git add . && git commit -m "reference solution"
 ```
 
 ```powershell
-Expand-Archive "$HOME\Downloads\archive.zip" -DestinationPath data\raw      # Windows PowerShell
+git -C <course> pull                                           # Windows PowerShell
+Copy-Item -Recurse <course>\reference_solution $HOME\snap-or-retake
+cd $HOME\snap-or-retake
+git init; git add .; git commit -m "reference solution"
 ```
 
-The ZIP may be saved under another name; use whatever your browser saved.
+Commit it as it is before you change anything, so your own changes show up as
+diffs against the reference. Push it to a **private** repository: rule 7 asks
+for the code behind your submission.
 
-**4. The caches and the tests.**
+**Docker**, as in lab 3:
 
 ```bash
-docker compose run --rm dev python -m src.data.dataset      # must report 1841 images; a few minutes
-docker compose run --rm dev pytest                          # the two split tests fail: they are TASK 1
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+docker compose build          # instant if lab 3's image is still there: same name, same content
+docker compose run --rm dev python scripts/check_env.py
 ```
 
-If the first command reports a number other than 1841, or cannot find
-`train.csv`, the files are one folder too deep or too shallow:
-`data/raw/train.csv` has to exist exactly there.
+**On a machine with an NVIDIA GPU** the GPU has to be switched on, in one of
+two ways (pick one):
 
-## Running the notebook from Docker
+* **once, in `.env`** (recommended): uncomment the `COMPOSE_FILE` line for your
+  operating system. Every command in this README then uses the GPU as written;
+* **or in every command**: leave `.env` alone and put
+  `-f docker-compose.yml -f docker-compose.gpu.yml` after `docker compose`, for
+  example
+  `docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm dev python scripts/check_env.py`.
 
-Nothing runs on your host except Docker. Jupyter runs inside the container
-and you open it in a browser.
+Either way, `check_env.py` then prints a `gpu` line with the card's name; if it
+says `not available`, the run is on the CPU.
 
-1. From the repository root, start Jupyter Lab:
+**Weights & Biases**, as in labs 3 and 4: every training run logs to it
+([below](#weights--biases)). Paste your key from https://wandb.ai/authorize
+into `.env` after `WANDB_API_KEY=` now; your lab-3 `.env` has it already.
 
-   ```bash
-   docker compose up lab
-   ```
+## The data
 
-2. Wait for the line `Jupyter Server ... is running at` and open
-   **http://localhost:8888** in your browser. There is no password or token.
-3. In the file browser on the left, open `notebooks/lab3_baseline.ipynb`.
-4. Edit the `src/` files in your own editor on the host. The project folder
-   is mounted into the container, so the notebook sees every saved change;
-   rerun the cell, and its `importlib.reload` picks the change up.
-5. To stop, press `Ctrl+C` in the terminal, then run `docker compose down`.
+Two downloads, from two places. `data/raw/` in this repository is empty
+(only a `.gitkeep`): you put the files there yourself, and nothing in `data/`
+goes into git.
 
-**From VS Code instead of the browser.** Start the container as in step 1,
-open the notebook in VS Code, click **Select Kernel → Existing Jupyter
-Server**, and enter `http://localhost:8888`.
-
-**If something goes wrong.**
-
-| symptom | fix |
+| what | where it comes from |
 |---|---|
-| `port is already allocated` | another Jupyter is running: `docker compose down`, or stop the other one |
-| the notebook does not see your W&B key | you edited `.env` after starting: `docker compose down`, then `docker compose up lab` |
-| `ModuleNotFoundError: src` | the notebook was opened from outside the container; use the browser at localhost:8888 |
-| a cell keeps running old code | save the file, then rerun the cell; if it persists, *Kernel → Restart* |
+| `train.csv`, `train/` (1841 .jpg) | **the training dataset released earlier**, the one you used in the labs. Copy both from your lab repository's `data/raw/`, or download the dataset again: its link is in the competition's *Data* description |
+| `test/` (1628 .jpg), `sample_submission.csv` | **the competition**: its *Data* tab, *Download All* |
 
-Git runs on your host, not in the container: commit and push from a host
-terminal in this folder.
+Unpack them so that exactly these four exist:
 
----
+```
+data/raw/train.csv                the labels and the grouping columns
+data/raw/train/                   1841 training photographs
+data/raw/test/                    1628 test photographs
+data/raw/sample_submission.csv    the image_id of every test photograph
+```
 
-## Everyday commands
+## Run it
+
+Three commands, from the repository root:
 
 ```bash
-docker compose run --rm dev bash                    # interactive shell
-docker compose run --rm dev pytest                  # tests
-docker compose run --rm dev ruff check .            # lint
-docker compose run --rm dev python -m src.train --config configs/cnn.yaml
-docker compose up lab                               # Jupyter Lab, localhost:8888
+docker compose run --rm dev python -m src.prepare                   # resize once, ~3 min
+docker compose run --rm dev python -m src.train --fold all          # train on every photograph
+docker compose run --rm dev python -m src.predict models/reference/smallcnn_768_foldall_seed42.pt
 ```
 
-There is deliberately no Makefile. The commands above *are* the interface, and
-when something breaks you will be debugging Docker rather than a wrapper around
-it.
-
-## How the container is put together
-
-Three details, because they are the ones that break when you change something.
-
-**The project is mounted, not copied.** Editing a file on your host changes it
-in the container immediately. You only need `docker compose build` again when
-`requirements.txt` or the `Dockerfile` changes.
-
-**Torch comes from the base image and is deliberately not in
-`requirements.txt`.** Installing it again would fetch a second, possibly
-CPU-only build and quietly waste your GPU.
-
-**The container runs as a normal user, not root**, so the files it writes into
-your project are yours. If your host user id is not 1000 you will see permission
-errors; rebuild with `docker compose build --build-arg UID=$(id -u)`.
-
----
-
-## Layout
-
-```
-src/
-  config.py            project root, target column, seed
-  data/
-    dataset.py         the table, the 768 px cache, the pixel table
-    splits.py          the grouped split (TASK 1)
-  features/
-    handcrafted.py     classical image quality features
-  models/
-    baseline.py        features + a classical regressor
-    mlp.py             the first network (TASK 2)
-    cnn.py             convolutional models, a stub for later
-  seed.py              reproducibility
-  tracking.py          Weights & Biases
-  train.py             the training script (TASKS 3-6 inside)
-  evaluate.py          scoring and error breakdown
-  predict.py           writes a submission file  <- read the contract in it
-
-configs/               one YAML per experiment; lab3_mlp.yaml is the in-class run
-scripts/check_env.py   verifies the container, prints versions and GPU status
-notebooks/             exploration; move anything reusable into src/
-tests/                 start with test_splits.py
-data/raw/              what you were given, read only
-data/work/             everything derived from it, regenerable
-models/                checkpoints
-submissions/           competition files
-```
-
-Nothing under `data/`, `models/` or `submissions/` is tracked by git.
-
-## Making a Kaggle submission
-
-One command produces one file:
+The last one writes `submissions/reference.csv`. Check it before you upload
+it:
 
 ```bash
-docker compose run --rm dev python -m src.predict \
-    --config configs/cnn.yaml \
-    --checkpoint models/cnn_best.pt \
-    --out submissions/cnn_best.csv
+docker compose run --rm dev python scripts/check_submission.py submissions/reference.csv
 ```
 
-Then upload `submissions/cnn_best.csv` to the competition page.
+Its score will be close to the reference line but probably not equal to it:
+another seed moves the private score anywhere between 0.204 and 0.216, and
+another GPU or a CPU does the arithmetic in a slightly different order.
 
-The file has exactly two columns, `image_id` and `usability`, one row per test
-image in the order of the competition's `sample_submission.csv`, every value a
-float in [0, 1]. `src/predict.py` builds the output *from the sample
-submission* rather than from a directory listing, so the ids and the row order
-cannot drift, and it asserts the row count, uniqueness, no NaNs and the value
-range before writing. Each of those has cost somebody a submission slot.
+## Validate on the folds
 
-**One image in, one prediction out.** Your prediction for an image depends on
-that image and your trained weights only, which is why the loop in `predict.py`
-handles one image at a time and shares nothing between iterations. Batching for
-speed is fine. Pooling anything across the test set is not; section 2 of the
-project description says why.
+**Why not just use the leaderboard.** Kaggle scores every upload on all test
+photographs but shows you only part of the result. The **public leaderboard**
+is the RMSE on about a third of the test pages, shown right after each upload.
+The **private leaderboard** is the RMSE on the other two thirds; it stays
+hidden until the deadline, and it alone decides the ranking and the signature
+line. A third of the pages is a handful of sheets, so two versions of a model
+that differ by a few thousandths on the public board are often in the opposite
+order on the private one. Worse, every choice you make by looking at the public
+score fits those few pages a little more: after a few weeks of tuning on it,
+the public score flatters you and the private one, revealed at the end, does
+not. With five uploads a day you also cannot test much there. The folds have
+none of these problems: they are yours, as many runs as you like, and the
+photographs they hold out never shaped the model.
 
-**The checkpoint is part of the submission.** You hand in the weights that
-produced your predictions, not a later or better version. Log every checkpoint
-to W&B as an artifact of the run that made it and this question answers itself.
+Train on three folds and score the fourth:
 
-## The order of work
+```bash
+docker compose run --rm dev python -m src.train --fold 0             # folds 1-3 train, fold 0 validates
+```
 
-1. **Write the split.** Before any model. See below.
-2. **Look at the data.** Plot the label distribution. Compare the best and
-   worst photos *at full resolution*: a thumbnail hides the difference between
-   a dark page and a blurred one.
-3. **Train a network.** Pretrained backbone, regression head. Get one run
-   working end to end, with a checkpoint and a submission file, before you
-   improve anything.
-4. **Compare it against the baseline.** The instructor publishes a classical
-   baseline on the leaderboard, built from handcrafted image features, and your
-   network has to beat it. Building your own version takes an afternoon and
-   shows you what a whole-image statistic can and cannot see.
-5. **Improve it.** Resolution first, then augmentation, architecture,
-   ensembling. Change one thing per run.
+It prints the validation RMSE after every epoch and writes the predictions to
+`models/reference/*_val.csv`. Run all four (`--fold 0`, `1`, `2`, `3`); the
+number to compare is the RMSE of the four validation files pooled together,
+the out-of-fold RMSE, which is 0.194 for the reference. The fold split is by
+`group_strict` (lab 3): the six strict units of the training set are dealt
+into 4 folds of 370 to 560 photographs, and no page or layout is on both
+sides.
 
-## Write the split first
+Everything that changes the result is in `configs/reference.yaml`. To try
+something, copy it (`cp configs/reference.yaml configs/my_try.yaml`), change
+the copy, and pass `--config configs/my_try.yaml` to `train`. Keep every
+config you submitted from; rule 7 asks you to reproduce the submission.
 
-The same page appears in dozens of photographs, every layout exists in a
-Hungarian and an English version typeset identically, and each photographer's
-photos share a phone and a room. Split rows at random and near-identical photos
-land in training and validation at the same time, and the score you report is
-optimistic.
+## Before a long run: the checks
 
-We measured it on this data with a ResNet-18 at 768 px, scoring the same model
-four ways:
+Whenever you change the network, the loss or the input, run lab 4's checks
+before you spend an hour of training on the change:
 
-| validation scheme | RMSE |
+```bash
+docker compose run --rm dev python scripts/sanity.py --config configs/my_try.yaml
+```
+
+They take seconds on a GPU and a minute or two on a CPU, and each prints PASS
+or FAIL:
+
+1. **one forward pass**: one finite number per photograph, a prediction in [0, 1];
+2. **the loss before training**: about the loss of predicting the training
+   mean, because the output bias starts there;
+3. **overfit one batch**: trained on 16 photographs only, the loss falls below
+   0.001. If it cannot, there is a bug, and more data will not fix it;
+4. **the same seed twice**: two short runs from one seed give the same losses,
+   or no two of your runs can be compared.
+
+The checks use the network (`src/model.py`), the image size of the config, and
+the loss with its prediction (`src/loss.py`), the same ones `train.py` and
+`predict.py` use. A failed check exits with an error, so
+`python scripts/sanity.py --config ... && python -m src.train ...` never starts
+a run that cannot learn.
+
+## Weights & Biases
+
+Every run of `src.train` logs its config, its curves (training and validation
+RMSE, learning rate, per epoch) and its final validation RMSE to the W&B
+project `snap-or-retake`. The four fold runs of one experiment share a group
+named after their `--out` folder, so `models/lr1e-3` shows up as the group
+`lr1e-3`. `EXPERIMENTS.md` stays the record you hand in; W&B is where you
+compare curves and look up what a run did.
+
+`WANDB_MODE` in `.env` decides where the logs go: `online` (the default),
+`offline` (into `wandb/`, uploaded later with `wandb sync wandb/offline-run-*`),
+or `disabled`. Without a key the run is logged anonymously, with a link you can
+claim later; without a network it falls back to offline. Logging never changes
+a result: the run starts before the seed is set.
+
+## What is in it, and why
+
+| file | what |
 |---|---|
-| random 5-fold | 0.113 |
-| folds by `group` | 0.136 |
-| folds by `group_strict` | 0.143 |
-| the held-out test set | **0.148** |
+| `configs/reference.yaml` | data paths, image size, the network's widths, the training schedule |
+| `src/config.py` | reads the config; the seed, the device, mixed precision |
+| `src/data.py` | the tables, the folds, the resize, the letterbox, the augmentation: everything that touches pixels |
+| `src/model.py` | the network, and loading it back from a checkpoint |
+| `src/loss.py` | the loss, and how the network's output becomes a prediction: change the two together |
+| `src/optim.py` | the parameter groups and the learning-rate schedule |
+| `src/evaluate.py` | predictions for a set of photographs, and the RMSE |
+| `src/prepare.py` | resizes every photograph once to 1024 px on the long side |
+| `src/train.py` | one training run, on three folds or on all of them: puts the pieces above together |
+| `src/predict.py` | one or more checkpoints in, a submission out |
+| `src/tracking.py` | the Weights & Biases logging of `train.py` |
+| `scripts/sanity.py` | the checks before training (lab 4) |
+| `scripts/check_submission.py` | checks a submission file before you upload it |
+| `scripts/check_env.py` | checks the container, as in lab 3 |
+| `EXPERIMENTS.md` | the template of your experiment log |
+| `Dockerfile`, `docker-compose*.yml`, `requirements.txt` | lab 3's environment, unchanged |
 
-The random split is a fifth too good. `group`, in which no page and no
-photographer appears twice, is still 8 % too good: the two language versions
-of a layout sit in two neighbouring groups, and a network recognises the
-layout. `group_strict` keeps both versions together, which is how the test set
-was cut, and it lands on the test. The stronger the model, the more it profits
-from every leak, so the mistake grows with your progress.
+The choices, and the lab each one comes from:
 
-**Split by `group_strict`.** The training set has six strict units of ten pages
-each, and each covers one or two document families, so which unit you hold out
-matters: two of them are the only source of their family. The split therefore
-has its own seed, separate from the model's, so that rerunning a model with
-another seed does not move the validation photographs. `tests/test_splits.py`
-asserts that no unit appears on both sides. It is a few lines, and it protects
-every number you report this semester.
+* **Validation by `group_strict`** (lab 3). A random split would put
+  photographs of the same page on both sides and flatter the score by a fifth.
+* **Grey pages at 768 px through a 7 × 7 stride-4 stem** (lab 4). The label is
+  mostly about fine blur; at 256 px it is gone. The stem reads every pixel
+  and hands a 192 px map to the rest of the network. The resize uses area
+  averaging for the same reason.
+* **Conv-BatchNorm-ReLU blocks, average and maximum pooling side by side**
+  (lab 4). The average says how sharp the page is overall, the maximum how
+  bad its worst region is.
+* **He initialisation, the output bias at the training mean** (lecture 4,
+  lab 4). The network returns a logit; the sigmoid is applied in the loss and
+  in `predict`.
+* **AdamW with weight decay on the weights only, warm-up then cosine, gradient
+  clipping, 12 epochs, the last epoch kept** (lecture 5, lab 4). The number of
+  epochs is fixed in advance, so the `all` run needs no validation set and a
+  fold run measures exactly what the `all` run does.
+* **Mirror and shift only** (lab 4). Brightness and blur are what the label
+  measures; augmenting them trains the network on wrong labels.
+* **MSE loss**, because the metric is RMSE.
 
-Implementing the random split too and measuring your own gap makes a far more
-convincing paragraph in your report than a number we gave you.
+## Where to go from here
 
-## Things that will cost you if you get them wrong
+The reference is where lab 4 ended. None of the techniques that came after it
+in the lectures and the labs is in it, and much of that matters on this data. Which parts,
+and how much, is what your experiments are for. Code from your lab
+repositories may be brought over, as long as it ends up as part of your
+solution.
 
-**Augmentation that changes image quality.** Flips and small translations are
-safe. Blur, brightness jitter and added noise change the very thing you are
-predicting, so they corrupt the label. This is the most common way to make a
-model quietly worse.
+Two habits make the difference between four steps and four guesses:
 
-**Metadata as model input.** `page_id`, `family`, `font`, `size_pt`,
-`photographer` and the rest exist only in `train.csv`; a test image is an image
-and nothing else. Use the columns to split and to slice your error, never as
-features.
+* **One change at a time, four folds each.** A change that does not lower the
+  out-of-fold RMSE does not help, however reasonable it sounds. Small
+  differences on a single fold are noise.
+* **Look at the errors.** The `*_val.csv` files have `family`. Where is the
+  model worst, and why?
 
-**Measuring on `eval_ok = 0`.** Those 47 photographs were uploaded heavily
-downscaled. Train on them if you like, but leave them out of every number you
-report.
+## The experiment log
 
-**Too little resolution.** At 384 px a ResNet-18 loses to the handcrafted
-baseline; the defects that matter are a few pixels wide on a 2048 px frame.
-Resize once into `data/work/` and start at 768.
+The signature asks for at least four changes, each of which lowered the
+out-of-fold RMSE compared with the step before it. Record them in
+`EXPERIMENTS.md` at the root of this repository, as you go, not on the
+deadline. Changes that did not help belong in it too; they just do not count
+towards the four.
 
-**Reporting a single number.** RMSE tells you how well you did, not what to fix.
-Break the error down by document family, language, font, font size and
-photographer.
+## What you hand in
 
-**Not fixing the seed.** You will compare dozens of runs. A difference smaller
-than your run-to-run variance is not a result.
+The full rules are in `practices/README.md`, section 5. In short, four things:
 
-**Committing data or checkpoints.** `.gitignore` covers it, but check
-`git status` before your first commit rather than after.
+1. **Kaggle predictions**, uploaded to the competition, with your final
+   submission selected on *My Submissions*.
+2. **A git repository whose `main` branch is your solution and nothing else**,
+   runnable by someone else from its README:
+   * the code that produced the selected submission, and the commands that
+     run it;
+   * the config of every step in your experiment log, so that each number in
+     it can be reproduced;
+   * `EXPERIMENTS.md` (item 4) and a README.
 
-## Notes on the data
+   Not on `main`: lab code, notebooks of abandoned ideas, copies of other
+   pipelines, anything the submission does not use. Keep those on another
+   branch or in another repository. A commit history that shows the work is
+   welcome on `main`; dead code in its final state is not.
+3. **The trained checkpoint behind your selected submission**: committed if it
+   is small enough, otherwise a download link in the README with the file's
+   size and SHA-256 checksum.
+4. **The experiment log**, `EXPERIMENTS.md`: one table, from the reference to
+   your selected submission.
 
-The photographs have their long side at 2048 px and no metadata. The fiducial
-markers the labelling relied on have been painted out, so the four flat patches
-near the page corners are not part of the document, and you cannot rectify the
-page from them. The page edges are still there if you want to try.
+## Without a GPU of your own
 
-The defects that matter most are the **local** ones: a smear across one column,
-a crease through a paragraph. The same defect over text and over empty margin
-looks nearly identical to a whole-image statistic and produces very different
-labels. That is the core difficulty of this task, and it is why an average of
-sharpness or brightness over the frame only gets you so far.
+**Kaggle Notebooks** give a free weekly GPU quota (*Settings → Accelerator →
+GPU*; your phone number has to be verified). Kaggle sets the number of hours
+itself: it is 30 a week as this is written, shown under the accelerator in
+*Session options*. In a new notebook, add the competition and
+the training dataset as inputs (*Add Input*), switch *Internet* on (for
+`git clone`, W&B and any pretrained weights), add your W&B key as a Kaggle
+*Secret* named `WANDB_API_KEY`, then:
 
-`train_annotations.csv` and `train_consensus.csv` hold human ratings of about a
-third of the photographs, on a 1 to 5 scale, from several raters each. The
-competition does not score them. Where people and the OCR engine disagree, and
-whether the disagreement is structured, is an open question on data you helped
-create.
+```python
+import os
+from kaggle_secrets import UserSecretsClient
+os.environ["WANDB_API_KEY"] = UserSecretsClient().get_secret("WANDB_API_KEY")   # or WANDB_MODE=disabled
+os.environ["PYTHONPATH"] = "."          # what the Docker image sets: scripts/sanity.py imports src
+!git clone https://<token>@github.com/<you>/snap-or-retake.git repo
+%cd repo
+!ln -s /kaggle/input/<training-dataset>/train data/raw/train
+!cp /kaggle/input/<training-dataset>/train.csv data/raw/
+!ln -s /kaggle/input/<competition>/test data/raw/test
+!cp /kaggle/input/<competition>/sample_submission.csv data/raw/
+!python -m src.prepare && python -m src.train --fold all
+!python -m src.predict models/reference/smallcnn_768_foldall_seed42.pt
+```
+
+Look up the two `/kaggle/input/...` folder names in the notebook's input panel.
+A private repository needs a GitHub token with read access in the URL (add it
+as a Kaggle *Secret*, never in the notebook's text). Download the checkpoint
+and the submission from the *Output* panel and commit the config you trained
+with; the checkpoint goes where [What you hand in](#what-you-hand-in) says.
+**Colab** works the same way with the data copied to a private Google Drive.
+Either way the photographs stay private: never a public notebook, never a
+public link.

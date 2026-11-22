@@ -1,55 +1,42 @@
-"""Experiment tracking with Weights & Biases.
+"""Experiment tracking with Weights & Biases, as in labs 3 and 4.
 
-Print statements vanish. A run that recorded its config, its metrics per epoch
-and its final score can be compared against the twenty runs that came after it,
-which is the only way to tell an improvement from noise.
+Every run of train.py logs its config, its curves (training and validation
+RMSE and the learning rate, per epoch) and its final validation RMSE. The four
+fold runs of one experiment share a group named after their --out folder, so
+they sit together on the W&B page, and the experiments of six weeks can be
+compared there. EXPERIMENTS.md stays the record you hand in; W&B is where
+you look things up.
 
-Setup, once:
+Setup, once: paste your key from https://wandb.ai/authorize into .env after
+WANDB_API_KEY=. Docker Compose passes it, and WANDB_MODE, into the container:
 
-    cp .env.example .env            # paste your key from https://wandb.ai/authorize
+    WANDB_MODE=online      log to wandb.ai (the default)
+    WANDB_MODE=offline     log into wandb/ only; upload later with `wandb sync wandb/offline-run-*`
+    WANDB_MODE=disabled    no logging at all
 
-Docker Compose passes `WANDB_API_KEY` and `WANDB_MODE` into the container.
-**No key is also fine**: runs are then logged to an anonymous account and
-you get a link you can claim later. `WANDB_MODE=offline` logs to disk and
-`wandb sync wandb/latest-run` uploads later; `disabled` turns it off.
-If the service cannot be reached, the run falls back to offline on its own
-and says so, so a network problem never kills a training run.
+No key is also fine: the run is then logged anonymously, with a link you can
+claim later. If wandb.ai cannot be reached, the run falls back to offline and
+says so; logging never stops a training run.
 
-What to log, the lecture's six things: the commit and whether the tree was
-clean, the data version and the split seed, the full config, the environment
-(image tag, GPU), the curves and not only the final number, and the
-checkpoint together with its evaluation. Lab 3 logged the config, the curves
-and the checkpoint; lab 5's fingerprint adds the rest.
-
-Lab 4 version: `init_run` takes a `group` and a `job_type`, so that the folds
-of one cross-validation or the arms of one ablation sit together on the W&B
-page; and three helpers log a figure, a table and a confusion matrix.
+Logging changes nothing in the training: train.py starts the run before it
+sets the seed, and nothing here draws a random number.
 """
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import wandb
 
-from src import config
+from src.config import ROOT
 
 
-def init_run(cfg: dict, tags: list[str] | None = None, name: str | None = None,
-             group: str | None = None, job_type: str | None = None):
-    """Start a run named after the config. Returns the wandb run (or None when disabled)."""
+def start(cfg: dict, name: str, group: str, job_type: str):
+    """Start a W&B run; returns it, or None when logging is disabled or cannot start at all."""
     mode = os.environ.get("WANDB_MODE", "online")
-    kwargs = dict(
-        project=cfg["wandb"]["project"],
-        name=name or cfg["name"],
-        config=cfg,
-        tags=list(cfg["wandb"].get("tags", [])) + list(tags or []),
-        group=group,
-        job_type=job_type,
-        mode=mode,
-        dir=str(config.ROOT),           # wandb/ lands at the project root, which .gitignore covers
-        reinit=True,
-    )
+    if mode == "disabled":
+        return None
+    kwargs = dict(project=cfg.get("wandb", {}).get("project", "snap-or-retake"), name=name, group=group,
+                  job_type=job_type, config=cfg, mode=mode, dir=str(ROOT), reinit=True)
     if mode == "online" and not os.environ.get("WANDB_API_KEY"):
         kwargs["anonymous"] = "allow"   # no key: an anonymous run with a claimable link
     try:
@@ -58,51 +45,21 @@ def init_run(cfg: dict, tags: list[str] | None = None, name: str | None = None,
         print(f"wandb: could not start an online run ({type(e).__name__}: {e}); logging offline instead")
         kwargs.pop("anonymous", None)
         kwargs["mode"] = "offline"
-        return wandb.init(**kwargs)
+        try:
+            return wandb.init(**kwargs)
+        except Exception as e2:  # noqa: BLE001
+            print(f"wandb: no logging for this run ({type(e2).__name__}: {e2})")
+            return None
 
 
-def log_metrics(metrics: dict, step: int | None = None) -> None:
-    """Log a dictionary of scalars, typically once per epoch."""
+def log(row: dict) -> None:
+    """One epoch's numbers, with the epoch as the step."""
     if wandb.run is not None:
-        wandb.log(metrics, step=step)
+        wandb.log(row, step=row["epoch"])
 
 
-def log_figure(key: str, fig) -> None:
-    """A matplotlib figure, stored as an image on the run."""
+def finish(summary: dict | None = None) -> None:
+    """The run's final numbers into its summary, then close it."""
     if wandb.run is not None:
-        wandb.log({key: wandb.Image(fig)})
-
-
-def log_table(key: str, frame) -> None:
-    """A pandas DataFrame as a W&B table: sortable, filterable, plottable on the run page."""
-    if wandb.run is not None:
-        wandb.log({key: wandb.Table(dataframe=frame.reset_index(drop=True))})
-
-
-def log_confusion(key: str, y_true, y_pred, class_names: list[str]) -> None:
-    """A confusion matrix from integer class labels, drawn by W&B."""
-    if wandb.run is not None:
-        wandb.log({key: wandb.plot.confusion_matrix(y_true=list(map(int, y_true)), preds=list(map(int, y_pred)),
-                                                    class_names=class_names)})
-
-
-def log_checkpoint(path: Path, name: str, metadata: dict | None = None) -> None:
-    """Attach a checkpoint to the run as an artifact, so weights and numbers stay together."""
-    if wandb.run is None:
-        return
-    artifact = wandb.Artifact(name, type="model", metadata=metadata or {})
-    artifact.add_file(str(path))
-    wandb.log_artifact(artifact)
-
-
-def run_url() -> str | None:
-    """The page of the current run, or None offline."""
-    if wandb.run is None:
-        return None
-    return wandb.run.get_url() if wandb.run.settings.mode == "online" else f"(offline: {wandb.run.dir})"
-
-
-def finish() -> None:
-    """Close the run. Do this even when training crashes, or the run stays marked as running forever."""
-    if wandb.run is not None:
+        wandb.run.summary.update(summary or {})
         wandb.finish()

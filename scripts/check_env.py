@@ -42,11 +42,18 @@ def main() -> int:
     key = "set" if os.environ.get("WANDB_API_KEY") else "not set, runs will be anonymous"
     print(f"wandb        {wandb.__version__}, mode {os.environ.get('WANDB_MODE', 'online')}, api key {key}")
 
-    from src import config
-    print(f"project root {config.ROOT}")
-    raw = config.ROOT / "data" / "raw"
-    n = len(list(raw.glob("*"))) if raw.exists() else 0
-    print(f"data/raw     {n} entries")
+    from src.config import ROOT
+    print(f"project root {ROOT}")
+    raw = ROOT / "data" / "raw"
+    for name, want in (("train.csv", None), ("train", 1841), ("test", 1628),
+                       ("sample_submission.csv", None)):
+        p = raw / name
+        if want is None:
+            state = "ok" if p.is_file() else "MISSING"
+        else:
+            n = len(list(p.glob("*.jpg"))) if p.is_dir() else 0
+            state = f"{n} .jpg" + ("" if n == want else f", expected {want}")
+        print(f"data/raw     {name}: {state}")
     return 0
 
 
