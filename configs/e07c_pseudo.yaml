@@ -1,0 +1,42 @@
+# Step 7: step 6 plus the 1628 test photographs, labelled by step 6 itself (pseudo-labelling,
+# scripts/pseudo.py). The test pages are new layouts, phones and rooms; training on their pixels,
+# with the labels a validated network gives them, adapts the network to them. Fold k learns from
+# the labels of the fold-k networks, which never saw fold k, so the fold scores stay honest.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work
+  input: portrait                # see src/data.py, to_portrait
+  height: 1024
+  width: 768
+  channels: 1
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: convnext_tiny
+  pretrained: true
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.0e-4
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  rot180: true                   # half turn with probability 1/2 (src/data.py)
+  pseudo: models/e06c_orient     # pseudo_fold<k>.csv, written by scripts/pseudo.py
+  amp: true
+  num_workers: 8
+
+predict:
+  tta: [none, hflip, rot180, vflip]
+
+wandb:
+  project: snap-or-retake

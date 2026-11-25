@@ -23,7 +23,8 @@ table, marked "no", and the next step builds on the last one that did.
 | 3 | 1536 x 1152 instead of 1024 x 768 (batch 8 to fit) | the label is mostly fine blur on small type, which the downscale partly erases | `configs/e03_res1536.yaml` | 0.1340 | 0.1480 | 0.1759 | 0.1582 | 0.1571 | no |
 | 4 | step 2, predicted as the mean of the photograph and its mirror image | the network was trained on mirrored photographs; the two views' errors partly cancel | `configs/e04_tta.yaml` | 0.1264 | 0.1303 | 0.1691 | 0.1408 | **0.1452** | yes |
 | 5a | step 4 with ResNet-34 instead of ResNet-18 | a deeper network can combine more local evidence (blur, glare, creases) into one judgement | `configs/e05a_resnet34.yaml` | 0.1302 | 0.1368 | 0.1591 | 0.1363 | 0.1422 | no: 5b is better |
-| 5b | step 4 with EfficientNet-B2 instead of ResNet-18 (gradient checkpointing, so that batch 16 fits) | a stronger ImageNet network at a similar cost; its depthwise convolutions and squeeze-excitation look at fine texture and at the whole page | `configs/e05b_effnetb2.yaml` | 0.1385 | 0.1259 | 0.1331 | 0.1226 | **0.1298** | yes |
+| 5b | step 4 with EfficientNet-B2 instead of ResNet-18 (gradient checkpointing, so that batch 16 fits) | a stronger ImageNet network at a similar cost; its depthwise convolutions and squeeze-excitation look at fine texture and at the whole page | `configs/e05b_effnetb2.yaml` | 0.1385 | 0.1259 | 0.1331 | 0.1226 | 0.1298 | no: 5c is better |
+| 5c | step 4 with ConvNeXt-Tiny instead of ResNet-18 (LayerNorm, so batch 8 does not hurt; lr 1e-4, its usual fine-tuning rate) | a modern network whose large 7 x 7 depthwise kernels see blur and texture over a wider patch; LayerNorm makes the small batch that fits harmless | `configs/e05c_convnext.yaml` | 0.1296 | 0.1120 | 0.1207 | 0.1153 | **0.1195** | yes |
 
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.

@@ -1,4 +1,4 @@
-# Step 6: step 5b with orientation invariance: training photographs also turned upside down half
+# Step 6: step 5c with orientation invariance: training photographs also turned upside down half
 # the time, and the prediction the mean of four views (as is, mirrored, turned, flipped). The
 # labelling found each page by its markers, so the label does not depend on orientation (a quarter
 # turn is already in the canvas); more views of the same page average out more of the noise.
@@ -18,15 +18,14 @@ split:
   n_folds: 4
 
 model:
-  arch: efficientnet_b2
-  checkpointing: true           # gradient checkpointing, so that batch 16 fits into 10 GB
+  arch: convnext_tiny
   pretrained: true
   dropout: 0.0
 
 train:
   epochs: 12
-  batch_size: 16
-  lr: 3.0e-4
+  batch_size: 8
+  lr: 1.0e-4
   head_lr_mult: 10.0
   weight_decay: 0.05
   warmup: 0.1
