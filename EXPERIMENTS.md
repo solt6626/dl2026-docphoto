@@ -25,6 +25,7 @@ table, marked "no", and the next step builds on the last one that did.
 | 5a | step 4 with ResNet-34 instead of ResNet-18 | a deeper network can combine more local evidence (blur, glare, creases) into one judgement | `configs/e05a_resnet34.yaml` | 0.1302 | 0.1368 | 0.1591 | 0.1363 | 0.1422 | no: 5b is better |
 | 5b | step 4 with EfficientNet-B2 instead of ResNet-18 (gradient checkpointing, so that batch 16 fits) | a stronger ImageNet network at a similar cost; its depthwise convolutions and squeeze-excitation look at fine texture and at the whole page | `configs/e05b_effnetb2.yaml` | 0.1385 | 0.1259 | 0.1331 | 0.1226 | 0.1298 | no: 5c is better |
 | 5c | step 4 with ConvNeXt-Tiny instead of ResNet-18 (LayerNorm, so batch 8 does not hurt; lr 1e-4, its usual fine-tuning rate) | a modern network whose large 7 x 7 depthwise kernels see blur and texture over a wider patch; LayerNorm makes the small batch that fits harmless | `configs/e05c_convnext.yaml` | 0.1296 | 0.1120 | 0.1207 | 0.1153 | **0.1195** | yes |
+| 6 | step 5c with orientation invariance: training photographs also turned upside down half the time, prediction the mean of four views (as is, mirrored, turned, flipped) | the labelling found each page by its markers, so the label does not depend on orientation; four views average out more noise than two | `configs/e06c_orient.yaml` | 0.1280 | 0.1156 | 0.1183 | 0.1069 | **0.1165** | yes |
 
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.

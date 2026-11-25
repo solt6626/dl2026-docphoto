@@ -1,0 +1,41 @@
+# Step 7: step 6 with an exponential moving average of the weights (decay 0.998, about the
+# last 500 steps), which is what gets validated and saved. On 1400 photographs the weights still
+# jump with every batch of 8 at the end of training; their average is a smoother, flatter point.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work
+  input: portrait                # see src/data.py, to_portrait
+  height: 1024
+  width: 768
+  channels: 1
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: convnext_tiny
+  pretrained: true
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.0e-4
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  rot180: true                   # half turn with probability 1/2 (src/data.py)
+  ema: 0.998                     # src/optim.py, update_ema
+  amp: true
+  num_workers: 8
+
+predict:
+  tta: [none, hflip, rot180, vflip]
+
+wandb:
+  project: snap-or-retake
