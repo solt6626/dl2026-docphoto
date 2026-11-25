@@ -1,0 +1,39 @@
+# Step 5b: step 4 with EfficientNet-B2 instead of ResNet-18: a stronger ImageNet network at a
+# similar cost, with gradient checkpointing so that the batch stays 16.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work
+  input: portrait                # see src/data.py, to_portrait
+  height: 1024
+  width: 768
+  channels: 1
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: efficientnet_b2
+  checkpointing: true           # gradient checkpointing, so that batch 16 fits into 10 GB
+  pretrained: true
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  lr: 3.0e-4
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 8
+
+predict:
+  tta: [none, hflip]
+
+wandb:
+  project: snap-or-retake

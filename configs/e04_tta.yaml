@@ -1,0 +1,39 @@
+# Step 4: step 2 (step 3 did not help), predicted as the average of the photograph and its mirror
+# image (test-time augmentation). The network was trained on mirrored photographs, so both views
+# are in its training distribution and their errors partly cancel. Training exactly as in step 2.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work
+  input: portrait                # see src/data.py, to_portrait
+  height: 1024
+  width: 768
+  channels: 1
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: resnet18                 # torchvision, ImageNet weights (IMAGENET1K_V1)
+  pretrained: true
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  lr: 3.0e-4
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 8
+
+predict:
+  tta: [none, hflip]
+
+wandb:
+  project: snap-or-retake

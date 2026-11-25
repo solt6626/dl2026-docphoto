@@ -19,6 +19,9 @@ table, marked "no", and the next step builds on the last one that did.
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | the reference, my own run | | `configs/reference.yaml` | 0.1788 | 0.1758 | 0.2248 | 0.1825 | **0.1940** | yes |
 | 1 | ResNet-18 with ImageNet weights instead of SmallCNN from scratch (lr 3e-4, head x10, batch 16) | 1841 photographs are too few to learn good filters from scratch; ImageNet edges and textures transfer (lecture 6) | `configs/e01_resnet18.yaml` | 0.1380 | 0.1348 | 0.1761 | 0.1366 | **0.1492** | yes |
+| 2 | portrait 1024 x 768 canvas instead of the 768 px square: landscape photographs turned a quarter, nothing letterboxed | nine photographs in ten are 3:4 portraits, so the square wasted a quarter of its pixels; the page gets 4/3 the resolution in each direction | `configs/e02_portrait1024.yaml` | 0.1267 | 0.1309 | 0.1699 | 0.1436 | **0.1464** | yes |
+| 3 | 1536 x 1152 instead of 1024 x 768 (batch 8 to fit) | the label is mostly fine blur on small type, which the downscale partly erases | `configs/e03_res1536.yaml` | 0.1340 | 0.1480 | 0.1759 | 0.1582 | 0.1571 | no |
+| 4 | step 2, predicted as the mean of the photograph and its mirror image | the network was trained on mirrored photographs; the two views' errors partly cancel | `configs/e04_tta.yaml` | 0.1264 | 0.1303 | 0.1691 | 0.1408 | **0.1452** | yes |
 
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.
