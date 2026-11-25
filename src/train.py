@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import ConcatDataset, DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
@@ -109,10 +109,23 @@ def main() -> None:
     # augmentation in each worker process.
     def loader(rows, augment):
         ds = dataset(cfg, "train", rows["image_id"], targets(cfg, rows), augment=augment)
+        if augment and t.get("pseudo"):
+            ds = ConcatDataset([ds, pseudo_labelled(t["pseudo"])])
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=True, generator=g,
                           worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0)
+
+    # With train.pseudo, the test photographs join the training set with the
+    # labels that the fold-k networks of another experiment gave them
+    # (scripts/pseudo.py): networks that never saw this run's validation fold.
+    def pseudo_labelled(folder):
+        ps = pd.read_csv(Path(folder) / f"pseudo_fold{a.fold}.csv")
+        y = ps[TARGET].to_numpy(np.float32)
+        if t.get("aux_weight", 0):
+            y = np.stack([y, np.full_like(y, np.nan)], axis=1)     # nobody rated the test photographs
+        print(f"  + {len(ps)} test photographs with pseudo-labels from {folder}")
+        return dataset(cfg, "test", ps["image_id"], y, augment=True)
 
     train_dl = loader(tr, augment=True)
     val_dl = loader(va, augment=False) if len(va) else None
