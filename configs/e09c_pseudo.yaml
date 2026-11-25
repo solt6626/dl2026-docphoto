@@ -1,7 +1,8 @@
-# Step 7: step 6 plus the 1628 test photographs, labelled by step 6 itself (pseudo-labelling,
-# scripts/pseudo.py). The test pages are new layouts, phones and rooms; training on their pixels,
-# with the labels a validated network gives them, adapts the network to them. Fold k learns from
-# the labels of the fold-k networks, which never saw fold k, so the fold scores stay honest.
+# Step 9: step 6 (steps 7 and 8 did not help) plus the 1628 test photographs, labelled by step 6
+# (pseudo-labelling, scripts/pseudo.py). The test pages are new layouts, phones and rooms; training
+# on their pixels, with the labels a validated network gives them, adapts the network to them. Fold
+# k learns from the labels of the fold-k networks, which never saw fold k, so the fold scores stay
+# honest.
 
 seed: 42
 

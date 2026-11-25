@@ -1,4 +1,4 @@
-# Step 8: step 7 with a second output trained on the human ratings of Practical 2 (mean_cal, 1-5
+# Step 8: step 6 (step 7 did not help) with a second output trained on the human ratings of Practical 2 (mean_cal, 1-5
 # mapped to [0, 1], 669 photographs), weight 0.5 (src/loss.py). A second, independent judgement
 # of the same image quality: it asks the shared features to explain both, a regulariser.
 
@@ -30,7 +30,6 @@ train:
   warmup: 0.1
   max_shift: 16
   rot180: true                   # half turn with probability 1/2 (src/data.py)
-  ema: 0.998                     # src/optim.py, update_ema
   aux_weight: 0.5                # human-rating output, src/loss.py
   amp: true
   num_workers: 8
