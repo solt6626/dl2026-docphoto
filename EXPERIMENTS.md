@@ -31,5 +31,24 @@ table, marked "no", and the next step builds on the last one that did.
 | 9 | step 6 plus the 1628 test photographs, labelled by step 6's fold networks (pseudo-labelling) | the test pages are new layouts, phones and rooms; training on their pixels adapts the network to them | `configs/e09c_pseudo.yaml` | 0.1259 | 0.1168 | 0.1178 | 0.1115 | 0.1175 | no (on the folds; see the note below) |
 | 10 | ensemble: the mean of steps 5c, 6 and 9, each trained on all the training photographs | networks with different augmentation and training data make partly independent errors | `configs/e05c_convnext.yaml` + `configs/e06c_orient.yaml` + `configs/e09c_pseudo.yaml` | 0.1257 | 0.1131 | 0.1164 | 0.1094 | **0.1157** | yes |
 
+**Notes.**
+
+* The chain of kept steps is 0 → 1 → 2 → 4 → 5c → 6 → 10: six changes, each
+  lowering the out-of-fold RMSE of the one before, from 0.1940 to 0.1157.
+  Steps 5a and 5b improved on step 4 too, but 5c improved more and the chain
+  continues from it.
+* Step 9 is not a step of the chain, but it is a member of the ensemble. On
+  the folds, pseudo-labelling cannot show what it is for: it adapts the network
+  to the *test* photographs, while the folds measure training photographs. The
+  ensemble's own fold score (step 10) decides whether it may stay in it, and
+  with it the ensemble scores 0.1157, without it 0.1161 (steps 5c + 6).
+* Step 3 is ResNet-18 only: at 1536 px with batch 8 its receptive field covers
+  less of the page and BatchNorm sees half the batch. Higher resolution was not
+  tried again with ConvNeXt, which would need batch 4 at 1536 px on 10 GB.
+* Ensembles that did not help (`scripts/oof.py`): step 6 + 5b (EfficientNet-B2)
+  0.1171, step 6 + 9 + 8 0.1176, steps 6 + 5c + 9 + 8 0.1169.
+* Times on an RTX 3080 (10 GB), four folds: ResNet-18 at 1024 px 13 min,
+  EfficientNet-B2 40 min, ConvNeXt-Tiny 35 min, with pseudo-labels 60 min.
+
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.
