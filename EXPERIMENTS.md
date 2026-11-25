@@ -47,8 +47,17 @@ table, marked "no", and the next step builds on the last one that did.
   tried again with ConvNeXt, which would need batch 4 at 1536 px on 10 GB.
 * Ensembles that did not help (`scripts/oof.py`): step 6 + 5b (EfficientNet-B2)
   0.1171, step 6 + 9 + 8 0.1176, steps 6 + 5c + 9 + 8 0.1169.
+* **How much is noise.** Step 6 trained again with seed 43
+  (`configs/e06c_orient_s43.yaml`, not a step) scores 0.1199 instead of 0.1165.
+  Differences of a few thousandths between two single runs (steps 2, 4 and 6)
+  are within that noise; steps 1 and 5c are far outside it. Adding the seed-43
+  network to the ensemble of step 10 gives 0.1159, no better than 0.1157.
 * Times on an RTX 3080 (10 GB), four folds: ResNet-18 at 1024 px 13 min,
   EfficientNet-B2 40 min, ConvNeXt-Tiny 35 min, with pseudo-labels 60 min.
 
-**Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
-checkpoint `<path or link>`.
+**Selected submission:** step 10, `submissions/solution2.csv`, public RMSE ____
+(to fill in after the upload), checkpoints
+`models/final/{e06c_orient,e05c_convnext,e09c_pseudo}/convnext_tiny_1024x768_foldall_seed42.pt`
+(sizes, SHA-256 and the download link in README.md). Predicting again from the
+three checkpoints writes the uploaded file value for value. A single-network
+alternative is `submissions/e06c_single.csv` (step 6 trained on all photographs).
