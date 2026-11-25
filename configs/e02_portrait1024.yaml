@@ -1,0 +1,39 @@
+# Step 2: step 1 with a portrait canvas instead of the square letterbox (src/data.py, to_portrait):
+# landscape photographs turned a quarter, everything fitted into 1024 x 768, so the page gets
+# a third more pixels in each direction at the same width. Everything else as in step 1.
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work
+  input: portrait                # see src/data.py, to_portrait
+  height: 1024
+  width: 768
+  channels: 1
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: resnet18                 # torchvision, ImageNet weights (IMAGENET1K_V1)
+  pretrained: true
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  lr: 3.0e-4
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 8
+
+predict:
+  tta: [none]
+
+wandb:
+  project: snap-or-retake

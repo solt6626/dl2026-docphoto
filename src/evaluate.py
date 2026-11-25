@@ -9,15 +9,28 @@ from src.config import autocast, device
 from src.loss import to_prediction
 
 
+# Test-time augmentation: views of a photograph that have the same label. Each
+# is a transformation of that one photograph only, so averaging over them
+# keeps "one image in, one prediction out".
+VIEWS = {
+    "none": lambda x: x,
+    "hflip": lambda x: x.flip(3),
+    "rot180": lambda x: x.flip(2, 3),
+    "vflip": lambda x: x.flip(2),
+}
+
+
 @torch.no_grad()
-def predict(model: nn.Module, loader, amp: bool = True) -> np.ndarray:
-    """Usability in [0, 1] for every photograph of the loader, in order."""
+def predict(model: nn.Module, loader, amp: bool = True, tta=("none",)) -> np.ndarray:
+    """Usability in [0, 1] for every photograph of the loader, in order, averaged over the `tta` views."""
     dev = device()
     model.to(dev).eval()
     out = []
     for x, _ in loader:
+        x = x.to(dev, non_blocking=True)
         with autocast(dev, amp):
-            out.append(to_prediction(model(x.to(dev, non_blocking=True))).cpu())
+            p = torch.stack([to_prediction(model(VIEWS[v](x))) for v in tta]).mean(0)
+        out.append(p.cpu())
     return torch.cat(out).numpy()
 
 

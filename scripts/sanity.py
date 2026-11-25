@@ -34,7 +34,7 @@ import numpy as np
 import torch
 
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, Photos, cache_path, train_table
+from src.data import TARGET, dataset, size_tag, train_table
 from src.loss import loss_fn, to_prediction
 from src.model import build_model
 
@@ -43,10 +43,9 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
     """n training photographs spread over the table, without augmentation, and the training mean."""
     df = train_table(cfg)
     rows = df.iloc[np.linspace(0, len(df) - 1, n).astype(int)]
-    paths = [cache_path(cfg, "train", i) for i in rows["image_id"]]
-    if not paths[0].exists():
-        sys.exit(f"{paths[0]} is missing: run python -m src.prepare first")
-    ds = Photos(paths, rows[TARGET], size=cfg["data"]["image_size"])
+    ds = dataset(cfg, "train", rows["image_id"], rows[TARGET])
+    if not ds.paths[0].exists():
+        sys.exit(f"{ds.paths[0]} is missing: run python -m src.prepare first")
     x, y = zip(*(ds[i] for i in range(n)), strict=True)
     return torch.stack(x), torch.stack(y), float(df[TARGET].mean())
 
@@ -54,8 +53,9 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
 def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.nn.Module:
     """A new network as train.py builds it: output bias at the training mean, input standardised."""
     model = build_model(cfg, prior=prior)
-    model.in_mean.fill_(float(x.mean()))
-    model.in_std.fill_(float(x.std()))
+    if cfg["model"].get("arch", "smallcnn") == "smallcnn":   # pretrained: ImageNet's statistics
+        model.in_mean.fill_(float(x.mean()))
+        model.in_std.fill_(float(x.std()))
     return model.to(dev)
 
 
@@ -89,7 +89,7 @@ def main() -> None:
     seed_everything(cfg["seed"])
     x, y, prior = one_batch(cfg, a.n)
     x, y = x.to(dev), y.to(dev)
-    print(f"{a.n} photographs at {cfg['data']['image_size']} px, on {dev.type}")
+    print(f"{a.n} photographs at {size_tag(cfg)} px, on {dev.type}")
     failed = []
 
     def report(ok: bool, check: str, detail: str) -> None:

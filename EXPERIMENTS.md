@@ -17,11 +17,8 @@ table, marked "no", and the next step builds on the last one that did.
 
 | # | change | why I expected it to help | config | fold 0 | fold 1 | fold 2 | fold 3 | out-of-fold | kept? |
 |---|---|---|---|---|---|---|---|---|---|
-| 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | | | | | | yes |
-| 1 | | | | | | | | | |
-| 2 | | | | | | | | | |
-| 3 | | | | | | | | | |
-| 4 | | | | | | | | | |
+| 0 | the reference, my own run | | `configs/reference.yaml` | 0.1788 | 0.1758 | 0.2248 | 0.1825 | **0.1940** | yes |
+| 1 | ResNet-18 with ImageNet weights instead of SmallCNN from scratch (lr 3e-4, head x10, batch 16) | 1841 photographs are too few to learn good filters from scratch; ImageNet edges and textures transfer (lecture 6) | `configs/e01_resnet18.yaml` | 0.1380 | 0.1348 | 0.1761 | 0.1366 | **0.1492** | yes |
 
 **Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
 checkpoint `<path or link>`.
