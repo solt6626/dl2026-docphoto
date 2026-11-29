@@ -1,0 +1,37 @@
+# ConvNeXt-T from timm, pretrained on ImageNet-22k and fine-tuned on ImageNet-1k: the best CNN of the
+# model search (4-fold RMSE 0.113-0.116 over two seeds) and the best partner for the ViTs: it makes
+# different errors, so the mean of a ViT and this model scores far better than either. Same data and
+# augmentation as the reference; only the network, the batch and the learning rate differ. lr 1e-4
+# beat 5e-5 and 2e-4; drop path and 1024 px did not help.
+#   python -m src.train --fold 0 --config configs/convnext_t_in22k.yaml --out models/convnext_t_in22k
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 768
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: convnext_tiny.fb_in22k_ft_in1k               # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: false           # batch 8 at 768 px fits in about 6 GB without it
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.0e-4                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+
+wandb:
+  project: snap-or-retake

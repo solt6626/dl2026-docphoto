@@ -54,8 +54,9 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
 def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.nn.Module:
     """A new network as train.py builds it: output bias at the training mean, input standardised."""
     model = build_model(cfg, prior=prior)
-    model.in_mean.fill_(float(x.mean()))
-    model.in_std.fill_(float(x.std()))
+    if cfg["model"].get("arch", "smallcnn") == "smallcnn":   # a pretrained backbone keeps its own statistics
+        model.in_mean.fill_(float(x.mean()))
+        model.in_std.fill_(float(x.std()))
     return model.to(dev)
 
 

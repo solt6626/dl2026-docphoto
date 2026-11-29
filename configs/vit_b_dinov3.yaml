@@ -1,0 +1,37 @@
+# DINOv3 ViT-B/16 from timm: Meta's self-supervised vision transformer (86 M weights), started from
+# its pretrained weights. The best single backbone of the model search (4-fold RMSE 0.109). It needs
+# a lower learning rate than the small ViTs: at 3e-5 it trained badly, at 1.5e-5 it beat them all.
+# About 125 s per epoch on an RTX 3080 (three times ViT-S), with gradient checkpointing. Same data
+# and augmentation as the reference; only the network, the batch and the learning rate differ.
+#   python -m src.train --fold 0 --config configs/vit_b_dinov3.yaml --out models/vit_b_dinov3
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 768
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_dinov3.lvd1689m              # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+
+wandb:
+  project: snap-or-retake

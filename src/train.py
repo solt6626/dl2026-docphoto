@@ -61,7 +61,7 @@ def pixel_stats(ds: Photos, n: int = 200) -> tuple[float, float]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Train the reference model")
+    ap = argparse.ArgumentParser(description="Train a model on one fold or on everything")
     ap.add_argument("--fold", required=True, help="a fold number to validate on, or 'all'")
     ap.add_argument("--config", default=None)
     ap.add_argument("--seed", type=int, default=None, help="overrides the config's seed")
@@ -77,7 +77,8 @@ def main() -> None:
     d, t = cfg["data"], cfg["train"]
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
-    name = f"smallcnn_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
+    arch = cfg["model"].get("arch", "smallcnn")
+    name = f"{arch.split('.')[0]}_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -116,21 +117,23 @@ def main() -> None:
     val_dl = loader(va, augment=False) if len(va) else None
 
     # --- 4. The network. `prior` sets the output bias so that the untrained
-    # network already predicts the training mean. The input statistics are
-    # measured on the training photographs of this run only (never on the
+    # network already predicts the training mean. SmallCNN's input statistics
+    # are measured on the training photographs of this run only (never on the
     # validation fold) and stored inside the model, so they travel with the
-    # checkpoint and predict.py applies exactly the same standardisation.
+    # checkpoint and predict.py applies exactly the same standardisation. A
+    # pretrained backbone keeps the statistics it was pretrained with.
     dev = device()
     model = build_model(cfg, prior=float(tr[TARGET].mean()))
-    mean, std = pixel_stats(Photos([cache_path(cfg, "train", i) for i in tr["image_id"]],
-                                   size=d["image_size"]))
-    model.in_mean.fill_(mean)
-    model.in_std.fill_(std)
-    model.to(dev)
+    if arch == "smallcnn":
+        mean, std = pixel_stats(Photos([cache_path(cfg, "train", i) for i in tr["image_id"]],
+                                       size=d["image_size"]))
+        model.in_mean.fill_(mean)
+        model.in_std.fill_(std)
+    model.to(dev, memory_format=torch.channels_last)     # the layout fast convolutions want
 
     # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; the
     # scheduler is stepped after every batch, so `total` counts batches.
-    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"]), lr=t["lr"])
+    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("head_lr_mult", 1.0)))
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
 

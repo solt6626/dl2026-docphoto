@@ -1,6 +1,13 @@
-"""The network: lab 4's SmallCNN, how the config builds it, and how a checkpoint gives it back.
+"""The networks, how the config builds them, and how a checkpoint gives them back.
 
-The network returns a logit. Turning that into a usability prediction is the
+Two kinds, chosen by `model.arch` in the config:
+
+* `smallcnn` (the default): lab 4's SmallCNN, trained from scratch;
+* any timm backbone (`convnext_tiny.fb_in22k_ft_in1k`, `efficientnet_b3.ra2_in1k`,
+  ...; `timm.list_models(pretrained=True)` lists them), started from its
+  pretrained weights and given the same head as SmallCNN (`Pretrained`).
+
+Every network returns a logit. Turning that into a usability prediction is the
 job of src/loss.py, so that the loss and the prediction can never disagree.
 """
 from __future__ import annotations
@@ -8,6 +15,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import timm
 import torch
 import torch.nn as nn
 
@@ -21,15 +29,28 @@ def conv_block(c_in: int, c_out: int, stride: int = 1, kernel: int = 3) -> nn.Se
     )
 
 
+def init_head(head: nn.Linear, prior: float) -> None:
+    """Tiny weights and the bias at logit(prior), so that step 0 predicts the training mean instead of 0.5."""
+    p = min(max(float(prior), 1e-3), 1 - 1e-3)
+    nn.init.normal_(head.weight, std=1e-3)
+    nn.init.constant_(head.bias, math.log(p / (1 - p)))
+
+
+def pool_avgmax(f: torch.Tensor) -> torch.Tensor:
+    """(N, C, ...) -> (N, 2C): the mean over all positions beside the maximum.
+
+    The mean says how sharp the page is overall, the maximum how strong the
+    strongest response is anywhere.
+    """
+    f = f.flatten(2)
+    return torch.cat([f.mean(2), f.amax(2)], dim=1)
+
+
 class SmallCNN(nn.Module):
     """Lab 4's network: a strided stem, conv-pool blocks, average and maximum pooling, one logit.
 
     The 7 x 7 stride-4 stem reads every pixel of the 768 px page and hands a
     192 px map to the blocks; that is what made 768 px affordable in lab 4.
-    The pooling concatenates the mean over all positions ("how sharp is the
-    page overall") with the maximum ("how strong is the strongest response
-    anywhere"). The forward pass returns a logit; src/loss.py turns it into a
-    prediction.
 
     The network standardises its own input with the mean and standard
     deviation of the training pixels, stored in the checkpoint, so that
@@ -48,30 +69,67 @@ class SmallCNN(nn.Module):
         self.register_buffer("in_mean", torch.tensor(0.5))
         self.register_buffer("in_std", torch.tensor(0.25))
 
-        # He initialisation for the ReLU stack (lecture 4); the head starts
-        # with tiny weights and its bias at logit(prior), so that step 0
-        # predicts the training mean instead of 0.5.
+        # He initialisation for the ReLU stack (lecture 4)
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
-        p = min(max(float(prior), 1e-3), 1 - 1e-3)
-        nn.init.normal_(self.head.weight, std=1e-3)
-        nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
+        init_head(self.head, prior)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         f = self.features((x - self.in_mean) / self.in_std)
-        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
-        return self.head(self.drop(f)).squeeze(1)
+        return self.head(self.drop(pool_avgmax(f))).squeeze(1)
 
 
-def build_model(cfg: dict, prior: float = 0.5) -> SmallCNN:
+class Pretrained(nn.Module):
+    """A timm backbone without its classifier, then SmallCNN's head: average and maximum pooling, one logit.
+
+    The grey input is repeated into the three channels the pretrained stem
+    expects, then standardised with the statistics the backbone was pretrained
+    with. Those are stored as buffers, so the checkpoint carries them.
+
+    `kwargs` go to timm.create_model, for example `img_size` for a vision
+    transformer. `checkpointing` turns on gradient checkpointing: only some
+    activations are kept in the forward pass and the rest are recomputed in
+    the backward pass. That costs about a third more compute and saves most of
+    the memory, without changing the result.
+    """
+
+    def __init__(self, arch: str, pretrained: bool = True, dropout: float = 0.0, prior: float = 0.5,
+                 checkpointing: bool = False, kwargs: dict | None = None):
+        super().__init__()
+        self.backbone = timm.create_model(arch, pretrained=pretrained, num_classes=0, global_pool="",
+                                          **(kwargs or {}))
+        if checkpointing:
+            self.backbone.set_grad_checkpointing(True)
+        data = self.backbone.pretrained_cfg
+        self.register_buffer("in_mean", torch.tensor(data.get("mean", (0.485, 0.456, 0.406))).view(1, 3, 1, 1))
+        self.register_buffer("in_std", torch.tensor(data.get("std", (0.229, 0.224, 0.225))).view(1, 3, 1, 1))
+        self.drop = nn.Dropout(dropout)
+        self.head = nn.Linear(2 * self.backbone.num_features, 1)
+        init_head(self.head, prior)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = (x.expand(-1, 3, -1, -1) - self.in_mean) / self.in_std
+        f = self.backbone.forward_features(x)
+        if f.ndim == 3:                       # a transformer's tokens (N, L, C): drop the class/register tokens
+            f = f[:, getattr(self.backbone, "num_prefix_tokens", 0):].transpose(1, 2)
+        elif getattr(self.backbone, "output_fmt", "NCHW") == "NHWC":
+            f = f.permute(0, 3, 1, 2)
+        return self.head(self.drop(pool_avgmax(f).float())).squeeze(1)
+
+
+def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Module:
     m = cfg["model"]
-    return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
+    arch = m.get("arch", "smallcnn")
+    if arch == "smallcnn":
+        return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
+    return Pretrained(arch, pretrained=pretrained, dropout=m.get("dropout", 0.0), prior=prior,
+                      checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
     ck = torch.load(path, map_location="cpu", weights_only=False)
     cfg = ck["config"]
-    model = build_model(cfg)
+    model = build_model(cfg, pretrained=False)      # the weights come from the checkpoint: no download
     model.load_state_dict(ck["state_dict"])
     return model, cfg

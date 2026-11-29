@@ -21,15 +21,22 @@ def lr_at(step: int, total: int, warmup: float) -> float:
     return 0.5 * (1 + math.cos(math.pi * (step - w) / max(1, total - w)))
 
 
-def param_groups(model: torch.nn.Module, weight_decay: float) -> list[dict]:
+def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
+                 head_lr_mult: float = 1.0) -> list[dict]:
     """Weight decay on the convolution and linear weights only, not on biases and norms (lab 4).
 
     Tensors with more than one dimension are convolution kernels and linear
     weight matrices; the one-dimensional ones are biases and the BatchNorm
     scales and shifts. Pulling those towards zero would only fight the
     normalisation, so they get no decay.
+
+    The new head (parameters named `head.*`) learns at `head_lr_mult` times the
+    rate of the rest. A pretrained backbone should only be nudged, but the
+    head starts from nothing.
     """
-    decay = [p for p in model.parameters() if p.ndim > 1]
-    no_decay = [p for p in model.parameters() if p.ndim <= 1]
-    return [{"params": decay, "weight_decay": weight_decay},
-            {"params": no_decay, "weight_decay": 0.0}]
+    groups: dict[tuple[bool, bool], list] = {}
+    for name, p in model.named_parameters():
+        groups.setdefault((name.startswith("head."), p.ndim > 1), []).append(p)
+    return [{"params": ps, "weight_decay": weight_decay if decay else 0.0,
+             "lr": lr * (head_lr_mult if head else 1.0)}
+            for (head, decay), ps in groups.items()]
