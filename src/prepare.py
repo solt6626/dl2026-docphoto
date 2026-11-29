@@ -1,8 +1,10 @@
-"""Resize every training and test photograph once, into data/work/reference/.
+"""Resize every training and test photograph once, into data/work/reference/, and measure it.
 
 Decoding a 2048 px JPEG costs more than the network's forward pass at 768 px,
 so training reads smaller copies. Training and test photographs go through the
-same function. Idempotent: files already there are skipped.
+same function. It also writes the per-photograph measurements of src/features.py
+(sharpness, contrast, size; on the original JPEG) to features_<split>.csv.
+Idempotent: files already there are skipped.
 
     python -m src.prepare
 """
@@ -14,6 +16,7 @@ from pathlib import Path
 
 from src.config import load_config
 from src.data import cache_path, resize_photo, test_table, train_table
+from src.features import write_features
 
 
 def main() -> None:
@@ -39,6 +42,7 @@ def main() -> None:
         for n, _ in enumerate(ex.map(lambda j: resize_photo(*j), jobs), 1):
             if n % 250 == 0:
                 print(f"  {n}/{len(jobs)}", flush=True)
+    write_features(cfg, a.workers)
     print(f"done: {Path(cfg['data']['work'])}")
 
 

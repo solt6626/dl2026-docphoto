@@ -36,38 +36,44 @@ import torch
 from src.config import autocast, device, load_config, seed_everything
 from src.data import TARGET, Photos, cache_path, train_table
 from src.loss import loss_fn, to_prediction
-from src.model import build_model
+from src.features import load_features
+from src.model import build_model, feature_names
 
 
-def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
-    """n training photographs spread over the table, without augmentation, and the training mean."""
+def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float]:
+    """n training photographs spread over the table, without augmentation, their measurements, and the training mean."""
     df = train_table(cfg)
     rows = df.iloc[np.linspace(0, len(df) - 1, n).astype(int)]
     paths = [cache_path(cfg, "train", i) for i in rows["image_id"]]
     if not paths[0].exists():
         sys.exit(f"{paths[0]} is missing: run python -m src.prepare first")
-    ds = Photos(paths, rows[TARGET], size=cfg["data"]["image_size"])
-    x, y = zip(*(ds[i] for i in range(n)), strict=True)
-    return torch.stack(x), torch.stack(y), float(df[TARGET].mean())
+    names = feature_names(cfg)
+    ds = Photos(paths, rows[TARGET], size=cfg["data"]["image_size"],
+                extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
+    x, e, y = zip(*(ds[i] for i in range(n)), strict=True)
+    return torch.stack(x), torch.stack(e), torch.stack(y), float(df[TARGET].mean())
 
 
-def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.nn.Module:
+def fresh(cfg: dict, prior: float, x: torch.Tensor, e: torch.Tensor, dev: torch.device) -> torch.nn.Module:
     """A new network as train.py builds it: output bias at the training mean, input standardised."""
     model = build_model(cfg, prior=prior)
     if cfg["model"].get("arch", "smallcnn") == "smallcnn":   # a pretrained backbone keeps its own statistics
         model.in_mean.fill_(float(x.mean()))
         model.in_std.fill_(float(x.std()))
+    if e.shape[1]:
+        model.extra_mean.copy_(e.mean(0))
+        model.extra_std.copy_(e.std(0).clamp_min(1e-6))
     return model.to(dev)
 
 
-def train_steps(model, x, y, steps: int, lr: float, amp: bool, dev) -> list[float]:
+def train_steps(model, x, e, y, steps: int, lr: float, amp: bool, dev) -> list[float]:
     """Train on this one batch only: AdamW, no weight decay, no schedule; the loss before every step."""
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
     losses = []
     for _ in range(steps):
         with autocast(dev, amp):
-            logit = model(x)
+            logit = model(x, e)
         loss = loss_fn(logit, y)
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -88,8 +94,8 @@ def main() -> None:
     amp = cfg["train"]["amp"]
     dev = device()
     seed_everything(cfg["seed"])
-    x, y, prior = one_batch(cfg, a.n)
-    x, y = x.to(dev), y.to(dev)
+    x, e, y, prior = one_batch(cfg, a.n)
+    x, e, y = x.to(dev), e.to(dev), y.to(dev)
     print(f"{a.n} photographs at {cfg['data']['image_size']} px, on {dev.type}")
     failed = []
 
@@ -99,10 +105,10 @@ def main() -> None:
             failed.append(check)
 
     # 1. One forward pass, in eval mode as predict.py runs it.
-    model = fresh(cfg, prior, x, dev)
+    model = fresh(cfg, prior, x, e, dev)
     model.eval()
     with torch.no_grad(), autocast(dev, amp):
-        out = model(x)
+        out = model(x, e)
     p = to_prediction(out)
     report(out.shape == (a.n,) and bool(torch.isfinite(out).all()) and float(p.min()) >= 0 and float(p.max()) <= 1,
            "one forward pass", f"output shape {tuple(out.shape)}, predictions {float(p.min()):.3f} to {float(p.max()):.3f}")
@@ -116,7 +122,7 @@ def main() -> None:
 
     # 3. Overfit one batch.
     start = time.time()
-    losses = train_steps(model, x, y, a.steps, a.lr, amp, dev)
+    losses = train_steps(model, x, e, y, a.steps, a.lr, amp, dev)
     report(losses[-1] < 1e-3, "overfit one batch",
            f"loss {losses[0]:.4f} -> {losses[-1]:.5f} in {a.steps} steps, {time.time() - start:.0f} s "
            f"(should end below 0.001)")
@@ -125,7 +131,7 @@ def main() -> None:
     runs = []
     for _ in range(2):
         seed_everything(cfg["seed"])
-        runs.append(train_steps(fresh(cfg, prior, x, dev), x, y, 5, a.lr, amp, dev))
+        runs.append(train_steps(fresh(cfg, prior, x, e, dev), x, e, y, 5, a.lr, amp, dev))
     gap = float(np.max(np.abs(np.subtract(*runs))))
     tol = 1e-6 if dev.type == "cpu" else 1e-4     # a GPU may add up in a different order between runs
     report(gap <= tol, "the same seed twice", f"largest difference of the losses {gap:.2e} (tolerance {tol:.0e})")

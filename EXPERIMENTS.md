@@ -20,7 +20,7 @@ table, marked "no", and the next step builds on the last one that did.
 | 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | 0.1788 | 0.1758 | 0.2248 | 0.1825 | 0.1940 | yes |
 | 1 | pretrained DINOv3 ViT-B/16 is the new modell | This model did the best out of pool of 22, and a pretrained bigger model will obviously help here | `configs/vit_b_dinov3.yaml` | 0.1115 | 0.1100 | 0.1166 | 0.0990 | 0.1091 | yes |
 | 2 | average with a pretrained ConvNeXt-T | a transformer and a CNN make different mistakes, so they partly cancel | `configs/vit_b_dinov3.yaml` + `configs/convnext_t_in22k.yaml` | 0.1085 | 0.1084 | 0.1084 | 0.0981 | 0.1053 | yes |
-| 3 | | | | | | | | | |
+| 3 | 31 measurements of the original photo (sharpness, contrast, resolution, ...) added to both models' heads | the network sees the page shrunk to 768 px; these are measured on the full 2048 px photo, where the fine blur still is | `configs/vit_b_dinov3_feat.yaml` + `configs/convnext_t_in22k_feat.yaml` | 0.1077 | 0.1098 | 0.1107 | 0.0998 | 0.1066 | no |
 | 4 | | | | | | | | | |
 
 **Selected submission:** step 2, `submissions/vitb_cnxt_folds.csv`, public RMSE 0.12,

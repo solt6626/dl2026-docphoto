@@ -89,12 +89,18 @@ class Photos(Dataset):
     1/2 and shifted by up to `max_shift` px (lab 4's "safe" augmentation).
     Nothing else: brightness, contrast and blur are what the label measures,
     so changing them would make a training example with the wrong label.
+
+    Each item is (image, measurements, label). `extra` is an (N, F) array of
+    the photographs' measurements (src/features.py); without it the
+    measurements are an empty vector. Mirroring and shifting do not change them.
     """
 
     def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
-                 max_shift: int = 16):
+                 max_shift: int = 16, extra=None):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
+        self.extra = (np.zeros((len(self.paths), 0), np.float32) if extra is None
+                      else np.asarray(extra, np.float32))
         self.size, self.augment, self.max_shift = size, augment, max_shift
 
     def __len__(self) -> int:
@@ -112,7 +118,7 @@ class Photos(Dataset):
                 x = pad[dy:dy + self.size, dx:dx + self.size]
         x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
-        return x, y
+        return x, torch.from_numpy(self.extra[i]), y
 
 
 def worker_init(worker_id: int) -> None:

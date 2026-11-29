@@ -75,8 +75,8 @@ class SmallCNN(nn.Module):
                 nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
         init_head(self.head, prior)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        f = self.features((x - self.in_mean) / self.in_std)
+    def forward(self, x: torch.Tensor, extra: torch.Tensor | None = None) -> torch.Tensor:
+        f = self.features((x - self.in_mean) / self.in_std)       # SmallCNN ignores the measurements
         return self.head(self.drop(pool_avgmax(f))).squeeze(1)
 
 
@@ -92,10 +92,18 @@ class Pretrained(nn.Module):
     activations are kept in the forward pass and the rest are recomputed in
     the backward pass. That costs about a third more compute and saves most of
     the memory, without changing the result.
+
+    `n_extra` > 0 adds that many measurements of the photograph (src/features.py)
+    to the head's input, beside the pooled image features. They are
+    standardised with the training photographs' mean and standard deviation
+    (buffers filled by train.py, so the checkpoint carries them) and clipped at
+    5 standard deviations. `head_hidden` > 0 puts one hidden layer of that
+    width in the head, so that measurements and image features can interact.
     """
 
     def __init__(self, arch: str, pretrained: bool = True, dropout: float = 0.0, prior: float = 0.5,
-                 checkpointing: bool = False, kwargs: dict | None = None):
+                 checkpointing: bool = False, kwargs: dict | None = None, n_extra: int = 0,
+                 head_hidden: int = 0):
         super().__init__()
         self.backbone = timm.create_model(arch, pretrained=pretrained, num_classes=0, global_pool="",
                                           **(kwargs or {}))
@@ -104,18 +112,27 @@ class Pretrained(nn.Module):
         data = self.backbone.pretrained_cfg
         self.register_buffer("in_mean", torch.tensor(data.get("mean", (0.485, 0.456, 0.406))).view(1, 3, 1, 1))
         self.register_buffer("in_std", torch.tensor(data.get("std", (0.229, 0.224, 0.225))).view(1, 3, 1, 1))
+        self.n_extra = n_extra
+        self.register_buffer("extra_mean", torch.zeros(n_extra))
+        self.register_buffer("extra_std", torch.ones(n_extra))
         self.drop = nn.Dropout(dropout)
-        self.head = nn.Linear(2 * self.backbone.num_features, 1)
-        init_head(self.head, prior)
+        width = 2 * self.backbone.num_features + n_extra
+        last = nn.Linear(head_hidden or width, 1)
+        self.head = nn.Sequential(nn.Linear(width, head_hidden), nn.GELU(), last) if head_hidden else last
+        init_head(last, prior)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, extra: torch.Tensor | None = None) -> torch.Tensor:
         x = (x.expand(-1, 3, -1, -1) - self.in_mean) / self.in_std
         f = self.backbone.forward_features(x)
         if f.ndim == 3:                       # a transformer's tokens (N, L, C): drop the class/register tokens
             f = f[:, getattr(self.backbone, "num_prefix_tokens", 0):].transpose(1, 2)
         elif getattr(self.backbone, "output_fmt", "NCHW") == "NHWC":
             f = f.permute(0, 3, 1, 2)
-        return self.head(self.drop(pool_avgmax(f).float())).squeeze(1)
+        z = pool_avgmax(f).float()
+        if self.n_extra:
+            e = ((extra.float() - self.extra_mean) / self.extra_std).clamp(-5, 5)
+            z = torch.cat([z, e], dim=1)
+        return self.head(self.drop(z)).squeeze(1)
 
 
 def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Module:
@@ -124,7 +141,19 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     if arch == "smallcnn":
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
     return Pretrained(arch, pretrained=pretrained, dropout=m.get("dropout", 0.0), prior=prior,
-                      checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"))
+                      checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"),
+                      n_extra=len(feature_names(cfg)), head_hidden=m.get("head_hidden", 0))
+
+
+def feature_names(cfg: dict) -> list[str]:
+    """The measurements the model reads: `model.features` is false/absent, true (all of them) or a list."""
+    f = cfg["model"].get("features")
+    if not f:
+        return []
+    if f is True:
+        from src.features import FEATURES
+        return list(FEATURES)
+    return list(f)
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:

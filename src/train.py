@@ -43,8 +43,9 @@ from src import tracking
 from src.config import autocast, device, load_config, seed_everything
 from src.data import TARGET, Photos, assign_folds, cache_path, train_table, worker_init
 from src.evaluate import predict, rmse
+from src.features import load_features
 from src.loss import loss_fn
-from src.model import build_model
+from src.model import build_model, feature_names
 from src.optim import lr_at, param_groups
 
 
@@ -78,7 +79,12 @@ def main() -> None:
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
     arch = cfg["model"].get("arch", "smallcnn")
-    name = f"{arch.split('.')[0]}_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
+    # The photo measurements the head reads (src/features.py), if any; the
+    # explicit list goes into the checkpoint, so predict.py reads the same ones.
+    names = feature_names(cfg)
+    if names:
+        cfg["model"]["features"] = names
+    name = f"{arch.split('.')[0]}_{d['image_size']}{'_feat' if names else ''}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -107,7 +113,8 @@ def main() -> None:
     # augmentation in each worker process.
     def loader(rows, augment):
         ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
-                    size=d["image_size"], augment=augment, max_shift=t["max_shift"])
+                    size=d["image_size"], augment=augment, max_shift=t["max_shift"],
+                    extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=True, generator=g,
@@ -129,6 +136,10 @@ def main() -> None:
                                        size=d["image_size"]))
         model.in_mean.fill_(mean)
         model.in_std.fill_(std)
+    if names:      # the measurements' statistics, from this run's training photographs only
+        e = torch.from_numpy(load_features(cfg, "train", tr["image_id"], names))
+        model.extra_mean.copy_(e.mean(0))
+        model.extra_std.copy_(e.std(0).clamp_min(1e-6))
     model.to(dev, memory_format=torch.channels_last)     # the layout fast convolutions want
 
     # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; the
@@ -141,12 +152,12 @@ def main() -> None:
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
         start, losses = time.time(), []
-        for x, y in train_dl:
-            x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
+        for x, e, y in train_dl:
+            x, e, y = (v.to(dev, non_blocking=True) for v in (x, e, y))
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
             with autocast(dev, t["amp"]):
-                logit = model(x)
+                logit = model(x, e)
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
             loss = loss_fn(logit, y)

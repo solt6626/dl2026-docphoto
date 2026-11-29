@@ -15,9 +15,9 @@ def predict(model: nn.Module, loader, amp: bool = True) -> np.ndarray:
     dev = device()
     model.to(dev).eval()
     out = []
-    for x, _ in loader:
+    for x, e, _ in loader:
         with autocast(dev, amp):
-            out.append(to_prediction(model(x.to(dev, non_blocking=True))).cpu())
+            out.append(to_prediction(model(x.to(dev, non_blocking=True), e.to(dev, non_blocking=True))).cpu())
     return torch.cat(out).numpy()
 
 
