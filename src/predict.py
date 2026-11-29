@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 from torch.utils.data import DataLoader
 
-from src.data import TARGET, Photos, cache_path, test_table
-from src.evaluate import predict
+from src.data import TARGET, Photos, cache_path, test_table, views
+from src.evaluate import predict, predict_views
 from src.features import load_features
 from src.model import feature_names, load_checkpoint
 
@@ -40,9 +40,13 @@ def main() -> None:
                              f"run python -m src.prepare first")
         names = feature_names(cfg)
         extra = load_features(cfg, "test", sub["image_id"], names) if names else None
-        dl = DataLoader(Photos(paths, size=cfg["data"]["image_size"], extra=extra),
-                        batch_size=a.batch_size, num_workers=a.workers)
-        preds.append(predict(model, dl, cfg["train"]["amp"]))
+        ds = Photos(paths, size=cfg["data"]["image_size"], extra=extra)
+        if cfg["train"].get("tta"):      # the mean over the flips and turns the model was trained with
+            preds.append(predict_views(model, ds, views(cfg["data"]["image_size"]), a.batch_size, a.workers,
+                                       cfg["train"]["amp"]))
+        else:
+            dl = DataLoader(ds, batch_size=a.batch_size, num_workers=a.workers)
+            preds.append(predict(model, dl, cfg["train"]["amp"]))
         print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)

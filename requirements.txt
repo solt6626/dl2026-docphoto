@@ -13,6 +13,8 @@ pillow==10.4.0
 timm==1.0.31
 huggingface_hub==2.4.0
 safetensors==0.8.0
+# Segment Anything finds the page in each photograph (src/page.py); its weights come from the Hugging Face hub
+segment-anything==1.0
 
 matplotlib==3.9.2
 seaborn==0.13.2

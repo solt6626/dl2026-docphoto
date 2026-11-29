@@ -41,8 +41,8 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, Photos, assign_folds, cache_path, train_table, worker_init
-from src.evaluate import predict, rmse
+from src.data import TARGET, Photos, assign_folds, cache_path, size_name, train_table, views, worker_init
+from src.evaluate import predict, predict_views, rmse
 from src.features import load_features
 from src.loss import loss_fn
 from src.model import build_model, feature_names
@@ -84,7 +84,7 @@ def main() -> None:
     names = feature_names(cfg)
     if names:
         cfg["model"]["features"] = names
-    name = f"{arch.split('.')[0]}_{d['image_size']}{'_feat' if names else ''}_fold{a.fold}_seed{cfg['seed']}"
+    name = f"{arch.split('.')[0]}_{size_name(d['image_size'])}{'_feat' if names else ''}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -113,7 +113,8 @@ def main() -> None:
     # augmentation in each worker process.
     def loader(rows, augment):
         ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
-                    size=d["image_size"], augment=augment, max_shift=t["max_shift"],
+                    size=d["image_size"], augment=t.get("augment", True) if augment else False,
+                    max_shift=t["max_shift"],
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
@@ -198,6 +199,12 @@ def main() -> None:
         # out-of-fold RMSE in EXPERIMENTS.md.
         p = predict(model, val_dl, t["amp"])
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
+        if t.get("tta"):
+            # train.tta: the prediction is the mean over every view that keeps the
+            # canvas's shape (src/data.py); the single view is kept beside it.
+            res["pred_single"] = p
+            res["pred"] = predict_views(model, val_dl.dataset, views(d["image_size"]), t["batch_size"],
+                                        t["num_workers"], t["amp"])
         res.to_csv(out / f"{name}_val.csv", index=False)
         # The reported score leaves out the 47 photographs with eval_ok = 0,
         # uploaded heavily downscaled (fine for training, not for measuring;
