@@ -48,7 +48,7 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tens
     if not paths[0].exists():
         sys.exit(f"{paths[0]} is missing: run python -m src.prepare first")
     names = feature_names(cfg)
-    ds = Photos(paths, rows[TARGET], size=cfg["data"]["image_size"],
+    ds = Photos(paths, rows[TARGET], size=cfg["data"]["image_size"], colour=cfg["data"].get("colour", False),
                 extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
     x, e, y = zip(*(ds[i] for i in range(n)), strict=True)
     return torch.stack(x), torch.stack(e), torch.stack(y), float(df[TARGET].mean())

@@ -22,7 +22,7 @@ def lr_at(step: int, total: int, warmup: float) -> float:
 
 
 def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
-                 head_lr_mult: float = 1.0) -> list[dict]:
+                 head_lr_mult: float = 1.0, layer_decay: float | None = None) -> list[dict]:
     """Weight decay on the convolution and linear weights only, not on biases and norms (lab 4).
 
     Tensors with more than one dimension are convolution kernels and linear
@@ -33,7 +33,22 @@ def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
     The new head (parameters named `head.*`) learns at `head_lr_mult` times the
     rate of the rest. A pretrained backbone should only be nudged, but the
     head starts from nothing.
+
+    `layer_decay` (a pretrained backbone only) gives each layer of the backbone
+    `layer_decay` times the rate of the layer above it, timm's layer-wise decay:
+    the last block learns at nearly `lr`, the first layers, the most general
+    ones, barely move. The layers are the backbone's own grouping (its blocks).
     """
+    if layer_decay:
+        from timm.optim import param_groups_layer_decay
+        groups = [{"params": g["params"], "weight_decay": g["weight_decay"], "lr": lr * g["lr_scale"]}
+                  for g in param_groups_layer_decay(model.backbone, weight_decay, layer_decay=layer_decay)]
+        head: dict[bool, list] = {}
+        for name, p in model.named_parameters():
+            if not name.startswith("backbone."):
+                head.setdefault(p.ndim > 1, []).append(p)
+        return groups + [{"params": ps, "weight_decay": weight_decay if decay else 0.0, "lr": lr * head_lr_mult}
+                         for decay, ps in head.items()]
     groups: dict[tuple[bool, bool], list] = {}
     for name, p in model.named_parameters():
         groups.setdefault((name.startswith("head."), p.ndim > 1), []).append(p)

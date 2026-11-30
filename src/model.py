@@ -84,7 +84,7 @@ class Pretrained(nn.Module):
     """A timm backbone without its classifier, then SmallCNN's head: average and maximum pooling, one logit.
 
     The grey input is repeated into the three channels the pretrained stem
-    expects, then standardised with the statistics the backbone was pretrained
+    expects (a colour input already has them), then standardised with the statistics the backbone was pretrained
     with. Those are stored as buffers, so the checkpoint carries them.
 
     `kwargs` go to timm.create_model, for example `img_size` for a vision
@@ -160,5 +160,9 @@ def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
     ck = torch.load(path, map_location="cpu", weights_only=False)
     cfg = ck["config"]
     model = build_model(cfg, pretrained=False)      # the weights come from the checkpoint: no download
-    model.load_state_dict(ck["state_dict"])
+    sd = ck["state_dict"]
+    for k, v in model.state_dict().items():         # checkpoints from before the measurements lack their empty buffers
+        if k not in sd and v.numel() == 0:
+            sd[k] = v
+    model.load_state_dict(sd)
     return model, cfg

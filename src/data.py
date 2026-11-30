@@ -72,23 +72,25 @@ def size_name(size) -> str:
     return str(h) if h == w else f"{h}x{w}"
 
 
-def letterbox(path: Path, size) -> np.ndarray:
+def letterbox(path: Path, size, colour: bool = False) -> np.ndarray:
     """The photograph as grey uint8 (height, width): scaled to fit the canvas, centred on mid-grey.
 
     `size` is one number (a square) or (height, width). Area averaging when
     shrinking, so that fine blur survives the resize as well as it can; that
-    blur is what the label is mostly about. Grey, as in labs 3 and 4: the
-    cache keeps the colour for whoever needs it.
+    blur is what the label is mostly about. Grey, as in labs 3 and 4; with
+    `colour`, RGB (height, width, 3) from the colour the cache keeps.
     """
     H, W = canvas(size)
-    im = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-    h, w = im.shape
+    im = cv2.imread(str(path), cv2.IMREAD_COLOR if colour else cv2.IMREAD_GRAYSCALE)
+    if colour:
+        im = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
+    h, w = im.shape[:2]
     s = min(H / h, W / w)
     if s != 1.0:
         im = cv2.resize(im, (min(W, round(w * s)), min(H, round(h * s))),
                         interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
-        h, w = im.shape
-    out = np.full((H, W), GREY, np.uint8)
+        h, w = im.shape[:2]
+    out = np.full((H, W) + im.shape[2:], GREY, np.uint8)
     top, left = (H - h) // 2, (W - w) // 2
     out[top:top + h, left:left + w] = im
     return out
@@ -113,6 +115,8 @@ def view(x: np.ndarray, k: int) -> np.ndarray:
 class Photos(Dataset):
     """Photographs from the resize cache, letterboxed, as float tensors (1, height, width) in [0, 1].
 
+    With `colour`, (3, height, width) RGB instead of grey.
+
     With `augment`, each photograph is shifted by up to `max_shift` px and
     either mirrored left-right with probability 1/2 (`augment` true or "flip",
     lab 4's "safe" augmentation) or shown in one of the views that keep the
@@ -129,19 +133,20 @@ class Photos(Dataset):
     """
 
     def __init__(self, paths, targets=None, size=768, augment: bool | str = False,
-                 max_shift: int = 16, extra=None, view: int = 0):
+                 max_shift: int = 16, extra=None, view: int = 0, colour: bool = False):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         self.extra = (np.zeros((len(self.paths), 0), np.float32) if extra is None
                       else np.asarray(extra, np.float32))
         self.size, self.augment, self.max_shift, self.view = size, augment, max_shift, view
+        self.colour = colour
         self.hw = canvas(size)
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, i: int):
-        x = letterbox(self.paths[i], self.size)
+        x = letterbox(self.paths[i], self.size, self.colour)
         H, W = self.hw
         if self.augment:
             if self.augment == "dihedral":
@@ -150,12 +155,13 @@ class Photos(Dataset):
                 x = x[:, ::-1]
             s = self.max_shift
             if s:
-                pad = np.pad(x, s, constant_values=GREY)
+                pad = np.pad(x, ((s, s), (s, s)) + ((0, 0),) * (x.ndim - 2), constant_values=GREY)
                 dy, dx = np.random.randint(0, 2 * s + 1, size=2)
                 x = pad[dy:dy + H, dx:dx + W]
         elif self.view:
             x = view(x, self.view)
-        x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
+        x = x[None] if x.ndim == 2 else x.transpose(2, 0, 1)
+        x = torch.from_numpy(np.ascontiguousarray(x)).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         return x, torch.from_numpy(self.extra[i]), y
 

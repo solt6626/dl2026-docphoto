@@ -21,7 +21,8 @@ table, marked "no", and the next step builds on the last one that did.
 | 1 | pretrained DINOv3 ViT-B/16 is the new modell | This model did the best out of pool of 22, and a pretrained bigger model will obviously help here | `configs/vit_b_dinov3.yaml` | 0.1115 | 0.1100 | 0.1166 | 0.0990 | 0.1091 | yes |
 | 2 | average with a pretrained ConvNeXt-T | a transformer and a CNN make different mistakes, so they partly cancel | `configs/vit_b_dinov3.yaml` + `configs/convnext_t_in22k.yaml` | 0.1085 | 0.1084 | 0.1084 | 0.0981 | 0.1053 | yes |
 | 3 | 31 measurements of the original photo (sharpness, contrast, resolution, ...) added to both models' heads | the network sees the page shrunk to 768 px; these are measured on the full 2048 px photo, where the fine blur still is | `configs/vit_b_dinov3_feat.yaml` + `configs/convnext_t_in22k_feat.yaml` | 0.1077 | 0.1098 | 0.1107 | 0.0998 | 0.1066 | no |
-| 4 | | | | | | | | | |
+| 4 | the ViT-B now gets only the page: cut out of the photo with its perspective fixed, plus random flips and turns (and the mean over them when predicting); the ConvNeXt stays on the whole photo | the page fills the whole image so the text is bigger at the same size, and flips/turns are extra data that don't touch the blur | `configs/vit_b_dinov3_page_aug.yaml` + `configs/convnext_t_in22k.yaml` | 0.1023 | 0.1043 | 0.1016 | 0.0959 | 0.1005 | yes |
+| 5 | the ViT-B of step 4 in colour and with a running average (EMA) of its weights | colour can show stains and lighting, EMA smooths out the last noisy steps | `configs/vit_b_dinov3_page_aug_ema_colour.yaml` + `configs/convnext_t_in22k.yaml` | 0.1050 | 0.1050 | 0.1013 | 0.0955 | 0.1010 | no |
 
 **Selected submission:** step 2, `submissions/vitb_cnxt_folds.csv`, public RMSE 0.12,
 checkpoint `<path or link>`.

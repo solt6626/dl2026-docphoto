@@ -114,7 +114,7 @@ def main() -> None:
     def loader(rows, augment):
         ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
                     size=d["image_size"], augment=t.get("augment", True) if augment else False,
-                    max_shift=t["max_shift"],
+                    max_shift=t["max_shift"], colour=d.get("colour", False),
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
@@ -145,11 +145,23 @@ def main() -> None:
 
     # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; the
     # scheduler is stepped after every batch, so `total` counts batches.
-    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("head_lr_mult", 1.0)))
+    # train.layer_decay: lower rates for the backbone's lower layers (src/optim.py).
+    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("head_lr_mult", 1.0),
+                                         t.get("layer_decay")))
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
+    # train.ema: a running average of the weights, `ema` the decay per step,
+    # started after the `ema_start` fraction of the steps (until then it is a
+    # copy). The average is what is validated, saved and predicted with: the
+    # validation score stops improving halfway, and the average of the weights
+    # over the second half is a flatter point than the weights at the end.
+    ema = None
+    if t.get("ema"):
+        from timm.utils import ModelEmaV3
+        ema = ModelEmaV3(model, decay=t["ema"], update_after_step=int(t.get("ema_start", 0.5) * total))
+    final = ema.module if ema else model
 
-    log = []
+    log, step = [], 0
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
         start, losses = time.time(), []
@@ -169,6 +181,9 @@ def main() -> None:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
+            step += 1
+            if ema:
+                ema.update(model, step=step)
             losses.append(loss.item())
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
@@ -176,7 +191,7 @@ def main() -> None:
         row = {"epoch": epoch, "train_rmse": math.sqrt(np.mean(losses)),
                "seconds": round(time.time() - start)}
         if val_dl is not None:
-            row["val_rmse"] = rmse(va[TARGET], predict(model, val_dl, t["amp"]))
+            row["val_rmse"] = rmse(va[TARGET], predict(final, val_dl, t["amp"]))
         log.append(row)
         tracking.log({**row, "lr": sched.get_last_lr()[0]})
         print("  " + "  ".join(f"{k} {v:.4f}" if isinstance(v, float) else f"{k} {v}"
@@ -189,6 +204,7 @@ def main() -> None:
     # network and image size from the checkpoint alone.
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    model = final                                   # the running average, with train.ema
     torch.save({"config": cfg, "state_dict": model.state_dict(), "fold": a.fold},
                out / f"{name}.pt")
     pd.DataFrame(log).to_csv(out / f"{name}_log.csv", index=False)
