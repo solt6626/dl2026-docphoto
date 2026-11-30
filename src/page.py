@@ -134,9 +134,18 @@ class SamPageFinder:
     no ink, the page plus the wall or hand around it holds the same ink in
     more area, a part of the page misses ink. Unlike edges or brightness, SAM
     tells a sheet of paper from a white wall or the hand holding it.
+
+    `min_ink` > 0 first drops the candidates that hold less than that fraction
+    of the ink of the inkiest candidate. A shadow or a fold across a sunlit
+    page makes SAM offer its blank half as a mask of its own, with the same A4
+    proportions; on a textured rug or cork board that blank half wins on ink
+    minus area, and the text is cut away. Holding at least half the ink of the
+    whole page rules it out (`data.page_ink` in the config; 0, the default,
+    keeps the old choice).
     """
 
-    def __init__(self, device: str = "cuda"):
+    def __init__(self, device: str = "cuda", min_ink: float = 0.0):
+        self.min_ink = min_ink
         from huggingface_hub import hf_hub_download
         from segment_anything import SamPredictor, sam_model_registry
         ckpt = hf_hub_download("ybelkada/segment-anything", "checkpoints/sam_vit_b_01ec64.pth")
@@ -153,7 +162,8 @@ class SamPageFinder:
         ink = cv2.morphologyEx(grey, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))) > 25
         total_ink = max(int(ink.sum()), 1)
         self.predictor.set_image(rgb)
-        best, info = None, {"lift": -1.0, "area": 0.0, "ink_share": 0.0, "fit": 0.0, "sam_score": 0.0}
+        none = {"lift": -1.0, "area": 0.0, "ink_share": 0.0, "fit": 0.0, "sam_score": 0.0}
+        cands = []                              # (corners, what the choice is based on) of every plausible mask
         for fx, fy in self.POINTS:
             masks, scores, _ = self.predictor.predict(point_coords=np.array([[w * fx, h * fy]]),
                                                       point_labels=np.array([1]), multimask_output=True)
@@ -161,15 +171,16 @@ class SamPageFinder:
                 area = float(m.mean())
                 if not 0.08 < area < 0.985 or sc < 0.6:
                     continue
-                share = float(ink[m].sum()) / total_ink
-                lift = share - area
-                if lift <= info["lift"]:
-                    continue
                 q, fit = quad_from_mask(m)
                 if q is None or fit < 0.85 or not _plausible(q, (h, w)):
                     continue
-                best, info = q, {"lift": lift, "area": area, "ink_share": share, "fit": fit, "sam_score": float(sc)}
-        return best, info
+                share = float(ink[m].sum()) / total_ink
+                cands.append((q, {"lift": share - area, "area": area, "ink_share": share, "fit": fit,
+                                  "sam_score": float(sc)}))
+        if not cands:
+            return None, none
+        most = max(c[1]["ink_share"] for c in cands)
+        return max((c for c in cands if c[1]["ink_share"] >= self.min_ink * most), key=lambda c: c[1]["lift"])
 
 
 def flatten_page(img: np.ndarray, quad: np.ndarray | None) -> np.ndarray:

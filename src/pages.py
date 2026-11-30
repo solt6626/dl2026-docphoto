@@ -11,6 +11,12 @@ used, turned to portrait. `pages_<split>.csv` beside the images records the
 corners and how sure the finder was. Training and test photographs go through
 the same code, one photograph at a time. Idempotent: files already there are
 skipped (all or nothing per split). Needs a GPU for reasonable speed (about 0.2 s per photograph).
+`data.page_ink` sets how the page is chosen among SAM's masks (src/page.py).
+
+When `pages_<split>.csv` is already there (from a run with another
+`cache_size`), its corners are reused and only the warp runs, on the CPU: the
+same pages, cut at another resolution. `cache_size: 2048` keeps every page at
+the resolution it has in the original photograph.
 """
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pandas as pd
 import torch
 
@@ -47,6 +54,13 @@ def _save(img, quad, dst: Path, size: int) -> None:
     cv2.imwrite(str(dst), page, [cv2.IMWRITE_JPEG_QUALITY, 95])
 
 
+def _recut(src: Path, row, dst: Path, size: int) -> None:
+    """The page again from the original, with the corners a previous run found (none: the whole photograph)."""
+    quad = (np.array([[row[f"x{k}"], row[f"y{k}"]] for k in range(4)], np.float32)
+            if row["found"] else None)
+    _save(cv2.imread(str(src), cv2.IMREAD_COLOR), quad, dst, size)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", required=True, help="a config whose data.work is the page cache")
@@ -54,12 +68,21 @@ def main() -> None:
     a = ap.parse_args()
     cfg = load_config(a.config)
     raw, size = Path(cfg["data"]["raw"]), cfg["data"]["cache_size"]
-    finder = SamPageFinder("cuda" if torch.cuda.is_available() else "cpu")
+    finder = None
 
     for split, df in (("train", train_table(cfg)), ("test", test_table(cfg))):
         table = Path(cfg["data"]["work"]) / f"pages_{split}.csv"
-        done = table.exists() and all(cache_path(cfg, split, i).exists() for i in df["image_id"])
-        ids = [] if done else list(df["image_id"])
+        if table.exists():          # corners found before: cut the pages again at this cache_size
+            ids = [i for i in df["image_id"] if not cache_path(cfg, split, i).exists()]
+            print(f"{split}: {len(df)} photographs, {len(ids)} to cut from the corners in {table}", flush=True)
+            known = pd.read_csv(table).set_index("image_id")
+            with ThreadPoolExecutor(a.workers) as pool:
+                list(pool.map(lambda i, sp=split: _recut(raw / sp / f"{i}.jpg", known.loc[i],
+                                                         cache_path(cfg, sp, i), size), ids))
+            continue
+        if finder is None:
+            finder = SamPageFinder("cuda" if torch.cuda.is_available() else "cpu", cfg["data"].get("page_ink", 0.0))
+        ids = list(df["image_id"])
         print(f"{split}: {len(df)} photographs, {len(ids)} to flatten", flush=True)
         rows = []
         with ThreadPoolExecutor(a.workers) as pool:
