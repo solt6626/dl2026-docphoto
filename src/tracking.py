@@ -24,6 +24,7 @@ sets the seed, and nothing here draws a random number.
 from __future__ import annotations
 
 import os
+import signal
 
 import wandb
 
@@ -58,8 +59,23 @@ def log(row: dict) -> None:
         wandb.log(row, step=row["epoch"])
 
 
-def finish(summary: dict | None = None) -> None:
-    """The run's final numbers into its summary, then close it."""
-    if wandb.run is not None:
-        wandb.run.summary.update(summary or {})
-        wandb.finish()
+def finish(summary: dict | None = None, wait: int = 300) -> None:
+    """The run's final numbers into its summary, then close it.
+
+    Everything a run writes is on disk before this is called. If W&B has not
+    closed after `wait` seconds (it once waited hours for its own GPU monitor
+    to stop), the process exits anyway, with success, so that a queue of runs
+    is never stuck; what was logged can still be synced.
+    """
+    if wandb.run is None:
+        return
+    wandb.run.summary.update(summary or {})
+    if hasattr(signal, "SIGALRM"):
+        def give_up(*_):
+            print(f"wandb: did not close within {wait} s; exiting without it", flush=True)
+            os._exit(0)
+        signal.signal(signal.SIGALRM, give_up)
+        signal.alarm(wait)
+    wandb.finish()
+    if hasattr(signal, "SIGALRM"):
+        signal.alarm(0)
