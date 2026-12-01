@@ -1,0 +1,37 @@
+# configs/convnext_t_in22k_page_aug.yaml at 1344 x 960 instead of 896 x 640, with the pages cut again from the
+# full-resolution photographs (cache_size 2048 keeps every page at the resolution it has there).
+#   python -m src.pages --config configs/convnext_t_in22k_page_aug_1344.yaml     (once; reuses the corners in data/work/page)
+#   python -m src.train --fold 0 --config configs/convnext_t_in22k_page_aug_1344.yaml --out models/convnext_t_in22k_page_aug_1344
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/page           # the flattened pages written by python -m src.pages
+  cache_size: 2048               # no shrinking: the page as big as it is in the photograph
+  image_size: [1344, 960]        # height, width: portrait, close to A4 (297 / 210)
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: convnext_tiny.fb_in22k_ft_in1k               # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # batch 8 at 1344 px does not fit in 10 GB without it
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.0e-4                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+  augment: dihedral              # dihedral: every flip and quarter turn that keeps the canvas's shape (src/data.py)
+  tta: true                      # predict as the mean over those views
+
+wandb:
+  project: snap-or-retake
