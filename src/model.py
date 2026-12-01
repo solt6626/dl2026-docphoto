@@ -140,9 +140,13 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     arch = m.get("arch", "smallcnn")
     if arch == "smallcnn":
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
-    return Pretrained(arch, pretrained=pretrained, dropout=m.get("dropout", 0.0), prior=prior,
-                      checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"),
-                      n_extra=len(feature_names(cfg)), head_hidden=m.get("head_hidden", 0))
+    model = Pretrained(arch, pretrained=pretrained, dropout=m.get("dropout", 0.0), prior=prior,
+                       checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"),
+                       n_extra=len(feature_names(cfg)), head_hidden=m.get("head_hidden", 0))
+    if pretrained and m.get("init"):
+        # model.init: the backbone's weights after src/pretrain.py, instead of timm's
+        model.backbone.load_state_dict(torch.load(m["init"], map_location="cpu", weights_only=False)["backbone"])
+    return model
 
 
 def feature_names(cfg: dict) -> list[str]:
