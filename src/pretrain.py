@@ -18,12 +18,20 @@ network has to know how sharp the strokes around it are and how big the
 letters, the things the usability depends on, and it learns that on the test
 photographs' own light, shadows and backgrounds.
 
+`pretrain.target: features` paints back, instead of the pixels, what the
+backbone as it was before this run (frozen, seeing the whole page) outputs for
+the hidden patches, layer-normed (as in data2vec, Baevski et al., 2022). Pixels
+pull a pretrained backbone towards what painting needs and away from what it
+knew; its own features keep it where it was, while it gets used to the test
+photographs.
+
 Plain vision transformers only (the patch tokens are what gets hidden). The
 backbone's weights, and nothing else, go to `pretrain.out`.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import math
 import time
 from pathlib import Path
@@ -31,6 +39,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from src import tracking
@@ -85,9 +94,14 @@ def main() -> None:
     model = build_model({**cfg, "model": {k: v for k, v in cfg["model"].items() if k != "init"}}).to(dev)
     bb = model.backbone
     p = bb.patch_embed.patch_size[0]
+    teacher = None
+    if pt.get("target", "pixels") == "features":   # the backbone as it is now, frozen, without the mask hook
+        teacher = copy.deepcopy(bb).eval().requires_grad_(False)
+        teacher.set_grad_checkpointing(False)
     token = nn.Parameter(torch.zeros(bb.embed_dim, device=dev))
     nn.init.normal_(token, std=0.02)
-    head = nn.Linear(bb.embed_dim, p * p * (3 if d.get("colour") else 1)).to(dev)
+    channels = 3 if d.get("colour") else 1
+    head = nn.Linear(bb.embed_dim, p * p * channels if teacher is None else bb.embed_dim).to(dev)
     state = {}
     # the hidden patches' tokens become the mask token, right after the patch embedding (N, H, W, C)
     bb.patch_embed.register_forward_hook(
@@ -113,7 +127,12 @@ def main() -> None:
                 xn = (x.expand(-1, 3, -1, -1) - model.in_mean) / model.in_std
                 f = bb.forward_features(xn)[:, bb.num_prefix_tokens:]
                 pred = head(f).float()
-            target = torch.cat([patches(x[:, c:c + 1], p) for c in range(x.shape[1])], -1)
+            if teacher is None:
+                target = torch.cat([patches(x[:, c:c + 1], p) for c in range(x.shape[1])], -1)
+            else:
+                with torch.no_grad(), autocast(dev, t["amp"]):
+                    target = teacher.forward_features(xn)[:, bb.num_prefix_tokens:]
+                target = F.layer_norm(target.float(), target.shape[-1:])
             m = state["mask"].flatten(1)
             loss = ((pred - target) ** 2).mean(-1)[m].mean()
             opt.zero_grad(set_to_none=True)
