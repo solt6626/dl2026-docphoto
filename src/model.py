@@ -99,11 +99,15 @@ class Pretrained(nn.Module):
     (buffers filled by train.py, so the checkpoint carries them) and clipped at
     5 standard deviations. `head_hidden` > 0 puts one hidden layer of that
     width in the head, so that measurements and image features can interact.
+
+    `n_aux` > 0 adds a second linear head with that many outputs on the same
+    pooled features, for the second targets of src/targets.py. Only training
+    asks for it (`aux=True`); otherwise the network returns the usability logit alone.
     """
 
     def __init__(self, arch: str, pretrained: bool = True, dropout: float = 0.0, prior: float = 0.5,
                  checkpointing: bool = False, kwargs: dict | None = None, n_extra: int = 0,
-                 head_hidden: int = 0):
+                 head_hidden: int = 0, n_aux: int = 0):
         super().__init__()
         self.backbone = timm.create_model(arch, pretrained=pretrained, num_classes=0, global_pool="",
                                           **(kwargs or {}))
@@ -120,8 +124,9 @@ class Pretrained(nn.Module):
         last = nn.Linear(head_hidden or width, 1)
         self.head = nn.Sequential(nn.Linear(width, head_hidden), nn.GELU(), last) if head_hidden else last
         init_head(last, prior)
+        self.aux_head = nn.Linear(width, n_aux) if n_aux else None
 
-    def forward(self, x: torch.Tensor, extra: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, extra: torch.Tensor | None = None, aux: bool = False):
         x = (x.expand(-1, 3, -1, -1) - self.in_mean) / self.in_std
         f = self.backbone.forward_features(x)
         if f.ndim == 3:                       # a transformer's tokens (N, L, C): drop the class/register tokens
@@ -132,7 +137,9 @@ class Pretrained(nn.Module):
         if self.n_extra:
             e = ((extra.float() - self.extra_mean) / self.extra_std).clamp(-5, 5)
             z = torch.cat([z, e], dim=1)
-        return self.head(self.drop(z)).squeeze(1)
+        z = self.drop(z)
+        logit = self.head(z).squeeze(1)
+        return (logit, self.aux_head(z)) if aux else logit
 
 
 def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Module:
@@ -142,11 +149,20 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
     model = Pretrained(arch, pretrained=pretrained, dropout=m.get("dropout", 0.0), prior=prior,
                        checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"),
-                       n_extra=len(feature_names(cfg)), head_hidden=m.get("head_hidden", 0))
+                       n_extra=len(feature_names(cfg)), head_hidden=m.get("head_hidden", 0),
+                       n_aux=aux_outputs(cfg))
     if pretrained and m.get("init"):
         # model.init: the backbone's weights after src/pretrain.py, instead of timm's
         model.backbone.load_state_dict(torch.load(m["init"], map_location="cpu", weights_only=False)["backbone"])
     return model
+
+
+def aux_outputs(cfg: dict) -> int:
+    """Outputs of the second head: those of src/targets.py with `train.aux` > 0, else none."""
+    if not cfg.get("train", {}).get("aux"):
+        return 0
+    from src.targets import N_OUTPUTS
+    return N_OUTPUTS
 
 
 def feature_names(cfg: dict) -> list[str]:

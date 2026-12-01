@@ -30,9 +30,9 @@ def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
     scales and shifts. Pulling those towards zero would only fight the
     normalisation, so they get no decay.
 
-    The new head (parameters named `head.*`) learns at `head_lr_mult` times the
-    rate of the rest. A pretrained backbone should only be nudged, but the
-    head starts from nothing.
+    The new head (parameters named `head.*`, and `aux_head.*` with `train.aux`)
+    learns at `head_lr_mult` times the rate of the rest. A pretrained backbone
+    should only be nudged, but the head starts from nothing.
 
     `layer_decay` (a pretrained backbone only) gives each layer of the backbone
     `layer_decay` times the rate of the layer above it, timm's layer-wise decay:
@@ -51,7 +51,7 @@ def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
                          for decay, ps in head.items()]
     groups: dict[tuple[bool, bool], list] = {}
     for name, p in model.named_parameters():
-        groups.setdefault((name.startswith("head."), p.ndim > 1), []).append(p)
+        groups.setdefault((name.startswith(("head.", "aux_head.")), p.ndim > 1), []).append(p)
     return [{"params": ps, "weight_decay": weight_decay if decay else 0.0,
              "lr": lr * (head_lr_mult if head else 1.0)}
             for (head, decay), ps in groups.items()]

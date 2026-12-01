@@ -47,6 +47,7 @@ from src.features import load_features
 from src.loss import loss_fn
 from src.model import build_model, feature_names
 from src.optim import lr_at, param_groups
+from src.targets import aux_loss, aux_targets
 
 
 def pixel_stats(ds: Photos, n: int = 200) -> tuple[float, float]:
@@ -110,9 +111,13 @@ def main() -> None:
     # training loader augments and shuffles; it also drops the last, smaller
     # batch, so that every step's gradient is averaged over the same number of
     # photographs. The generator seeds the shuffling, worker_init the
-    # augmentation in each worker process.
+    # augmentation in each worker process. With train.aux the training labels
+    # carry the second targets (src/targets.py) after the usability.
+    aux_w = t.get("aux", 0.0)
+
     def loader(rows, augment):
-        ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
+        y = np.column_stack([rows[TARGET], aux_targets(cfg, rows)]) if aux_w and augment else rows[TARGET]
+        ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], y,
                     size=d["image_size"], augment=t.get("augment", True) if augment else False,
                     max_shift=t["max_shift"], colour=d.get("colour", False),
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
@@ -164,16 +169,22 @@ def main() -> None:
     log, step = [], 0
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
-        start, losses = time.time(), []
+        start, losses, aux_losses = time.time(), [], []
         for x, e, y in train_dl:
             x, e, y = (v.to(dev, non_blocking=True) for v in (x, e, y))
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
             with autocast(dev, t["amp"]):
-                logit = model(x, e)
+                out = model(x, e, aux=True) if aux_w else model(x, e)
             # MSE on the sigmoid of the logit (src/loss.py): the prediction
             # stays in [0, 1] like the label, the loss is the square of the metric.
-            loss = loss_fn(logit, y)
+            if aux_w:                   # plus the second targets' loss, weighted
+                (logit, aux_out), (y, ya) = out, (y[:, 0], y[:, 1:])
+                main, extra_loss = loss_fn(logit, y), aux_loss(aux_out, ya)
+                loss = main + aux_w * extra_loss
+                aux_losses.append(extra_loss.item())
+            else:
+                loss = main = loss_fn(out, y)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             # Clipping the gradient norm at 1 stops a single bad batch from
@@ -184,12 +195,14 @@ def main() -> None:
             step += 1
             if ema:
                 ema.update(model, step=step)
-            losses.append(loss.item())
+            losses.append(main.item())
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
         # computed after the epoch on every photograph of the held-out fold.
         row = {"epoch": epoch, "train_rmse": math.sqrt(np.mean(losses)),
                "seconds": round(time.time() - start)}
+        if aux_losses:
+            row["train_aux"] = float(np.mean(aux_losses))
         if val_dl is not None:
             row["val_rmse"] = rmse(va[TARGET], predict(final, val_dl, t["amp"]))
         log.append(row)
