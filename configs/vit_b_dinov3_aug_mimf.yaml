@@ -1,0 +1,47 @@
+# configs/vit_b_dinov3_aug.yaml after the pretraining of configs/vit_b_dinov3_page_ink_aug_mimf.yaml, but on
+# the whole photos it sees here: half of each training and test photo hidden in squares, painted back as
+# the frozen ViT-B outputs there (src/pretrain.py).
+#   python -m src.pretrain --config configs/vit_b_dinov3_aug_mimf.yaml     (once, writes models/pretrain/...)
+#   python -m src.train --fold 0 --config configs/vit_b_dinov3_aug_mimf.yaml --out models/vit_b_dinov3_aug_mimf
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 768
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_dinov3.lvd1689m              # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+  init: models/pretrain/vit_b_dinov3_aug_mimf.pt     # the backbone after src/pretrain.py
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+  augment: dihedral              # dihedral: every flip and quarter turn that keeps the canvas's shape (src/data.py)
+  tta: true                      # predict as the mean over those views
+
+pretrain:                        # src/pretrain.py
+  epochs: 8
+  lr: 1.5e-5
+  mask_ratio: 0.5                # how much of the photo is hidden
+  mask_size: 32                  # in squares of this many pixels
+  target: features               # the frozen backbone's features, layer-normed, instead of the pixels
+  out: models/pretrain/vit_b_dinov3_aug_mimf.pt
+
+wandb:
+  project: snap-or-retake
