@@ -133,8 +133,9 @@ class Photos(Dataset):
     """
 
     def __init__(self, paths, targets=None, size=768, augment: bool | str = False,
-                 max_shift: int = 16, extra=None, view: int = 0, colour: bool = False):
+                 max_shift: int = 16, extra=None, view: int = 0, colour: bool = False, tone: float = 0.0):
         self.paths = list(paths)
+        self.tone = tone            # with augment: random contrast, gamma and brightness of this strength (`tone`)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         self.extra = (np.zeros((len(self.paths), 0), np.float32) if extra is None
                       else np.asarray(extra, np.float32))
@@ -149,6 +150,8 @@ class Photos(Dataset):
         x = letterbox(self.paths[i], self.size, self.colour)
         H, W = self.hw
         if self.augment:
+            if self.tone:
+                x = tone(x, self.tone)
             if self.augment == "dihedral":
                 x = view(x, int(np.random.choice(views(self.size))))
             elif np.random.rand() < 0.5:
@@ -164,6 +167,24 @@ class Photos(Dataset):
         x = torch.from_numpy(np.ascontiguousarray(x)).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         return x, torch.from_numpy(self.extra[i]), y
+
+
+def tone(x: np.ndarray, strength: float) -> np.ndarray:
+    """uint8 image with a random contrast, gamma and brightness change (`strength` 0.3: about +-30 %).
+
+    The test photographs, by other people with other phones, are more
+    contrasty than the training ones, with darker darks (src/features.py
+    measurements: a classifier tells the two sets apart from them almost
+    perfectly). An OCR engine thresholds the page, so a moderate change of tone
+    leaves what it reads, and the label, nearly as it was; blur and resolution,
+    which it does depend on, are untouched.
+    """
+    s = strength
+    c, g = np.exp(np.random.uniform(-s, s, 2))          # contrast and gamma factors, around 1
+    b = np.random.uniform(-s, s) * 0.25                 # brightness shift, a quarter of that
+    v = np.arange(256) / 255.0
+    lut = np.clip((v ** g - 0.5) * c + 0.5 + b, 0, 1) * 255
+    return lut.round().astype(np.uint8)[x]
 
 
 def worker_init(worker_id: int) -> None:
