@@ -3,7 +3,8 @@
     python -m src.predict models/reference/smallcnn_768_foldall_seed42.pt
     python -m src.predict a.pt b.pt c.pt --out submissions/ensemble.csv
 
-With several checkpoints the predictions are averaged. Every photograph is
+With several checkpoints the predictions are averaged; a checkpoint given
+twice counts twice (it is run once). Every photograph is
 predicted on its own; nothing about one test image influences another (rule
 "one image in, one prediction out").
 """
@@ -29,8 +30,13 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
 
-    preds, sub = [], None
+    counts: dict[str, int] = {}          # a checkpoint given twice counts twice, but is run once
     for ck in a.checkpoints:
+        counts[ck] = counts.get(ck, 0) + 1
+
+    preds, weights, sub = [], [], None
+    for ck, n in counts.items():
+        weights.append(n)
         model, cfg = load_checkpoint(ck)
         sub = test_table(cfg)
         paths = [cache_path(cfg, "test", i) for i in sub["image_id"]]
@@ -47,9 +53,9 @@ def main() -> None:
         else:
             dl = DataLoader(ds, batch_size=a.batch_size, num_workers=a.workers)
             preds.append(predict(model, dl, cfg["train"]["amp"]))
-        print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
+        print(f"{ck} (x{n}): mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
 
-    sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)
+    sub[TARGET] = np.clip(np.average(preds, axis=0, weights=weights), 0, 1).round(5)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     sub.to_csv(out, index=False)
