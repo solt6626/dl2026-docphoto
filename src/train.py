@@ -120,7 +120,7 @@ def main() -> None:
         ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], y,
                     size=d["image_size"], augment=t.get("augment", True) if augment else False,
                     max_shift=t["max_shift"], colour=d.get("colour", False),
-                    tone=t.get("tone", 0.0) if augment else 0.0,
+                    tone=t.get("tone", 0.0) if augment else 0.0, tiles=d.get("tiles", 0),
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
