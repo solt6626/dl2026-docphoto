@@ -134,10 +134,11 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size=768, augment: bool | str = False,
                  max_shift: int = 16, extra=None, view: int = 0, colour: bool = False, tone: float = 0.0,
-                 tiles: int = 0):
+                 tiles: int = 0, overview: bool = False):
         self.paths = list(paths)
         self.tone = tone            # with augment: random contrast, gamma and brightness of this strength (`tone`)
         self.tiles = tiles          # > 0: that many square tiles of `size` px at full resolution (`text_tiles`)
+        self.overview = overview    # with tiles: the whole page shrunk into one more square, the first
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         self.extra = (np.zeros((len(self.paths), 0), np.float32) if extra is None
                       else np.asarray(extra, np.float32))
@@ -180,6 +181,10 @@ class Photos(Dataset):
         JPEG blocks exactly as the OCR engine met them. Training draws the tiles
         at random among the inked ones and turns or mirrors each on its own;
         prediction takes the most inked ones, every tile in view `view`.
+
+        With `overview` the whole page, shrunk to fit one square, comes first:
+        the tiles show how sharp the text is, but not that a hand, a fold or
+        the photo's edge hides half of it, which the OCR also paid for.
         """
         x = cv2.imread(str(self.paths[i]), cv2.IMREAD_GRAYSCALE)
         t = self.hw[0]
@@ -188,6 +193,18 @@ class Photos(Dataset):
         if self.augment and self.tone:
             x = tone(x, self.tone)
         crops = []
+        if self.overview:
+            h, w = x.shape
+            s = t / max(h, w)
+            small = cv2.resize(x, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+            g = np.full((t, t), GREY, np.uint8)
+            top, left = (t - small.shape[0]) // 2, (t - small.shape[1]) // 2
+            g[top:top + small.shape[0], left:left + small.shape[1]] = small
+            if self.augment:
+                g = view(g, np.random.randint(8))
+            elif self.view:
+                g = view(g, self.view)
+            crops.append(np.ascontiguousarray(g))
         for r, c in text_tiles(x, self.tiles, t, random=bool(self.augment)):
             p = x[r:r + t, c:c + t]
             if self.augment:

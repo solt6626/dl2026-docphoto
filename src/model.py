@@ -108,11 +108,13 @@ class Pretrained(nn.Module):
     (src/data.py `text_tiles`). Each goes through the backbone and is pooled on
     its own; the head then reads the mean and the maximum of those over the
     tiles: how the page reads in general, and how badly its worst square does.
+    With `overview` the first tile is the whole page shrunk; its features go
+    to the head on their own, beside the other tiles' mean and maximum.
     """
 
     def __init__(self, arch: str, pretrained: bool = True, dropout: float = 0.0, prior: float = 0.5,
                  checkpointing: bool = False, kwargs: dict | None = None, n_extra: int = 0,
-                 head_hidden: int = 0, n_aux: int = 0, tiles: bool = False):
+                 head_hidden: int = 0, n_aux: int = 0, tiles: bool = False, overview: bool = False):
         super().__init__()
         self.backbone = timm.create_model(arch, pretrained=pretrained, num_classes=0, global_pool="",
                                           **(kwargs or {}))
@@ -125,8 +127,11 @@ class Pretrained(nn.Module):
         self.register_buffer("extra_mean", torch.zeros(n_extra))
         self.register_buffer("extra_std", torch.ones(n_extra))
         self.drop = nn.Dropout(dropout)
-        self.tiles = tiles
-        width = 2 * self.backbone.num_features * (2 if tiles else 1) + n_extra
+        self.tiles, self.overview = tiles, overview
+        parts = 1                             # pooled feature sets the head reads
+        if tiles:
+            parts = 3 if overview else 2
+        width = 2 * self.backbone.num_features * parts + n_extra
         last = nn.Linear(head_hidden or width, 1)
         self.head = nn.Sequential(nn.Linear(width, head_hidden), nn.GELU(), last) if head_hidden else last
         init_head(last, prior)
@@ -145,7 +150,9 @@ class Pretrained(nn.Module):
         z = pool_avgmax(f).float()
         if self.tiles:                        # the tiles' mean and maximum, per page
             z = z.view(n, -1, z.shape[1])
-            z = torch.cat([z.mean(1), z.amax(1)], dim=1)
+            whole = [z[:, 0]] if self.overview else []
+            z = z[:, 1:] if self.overview else z
+            z = torch.cat(whole + [z.mean(1), z.amax(1)], dim=1)
         if self.n_extra:
             e = ((extra.float() - self.extra_mean) / self.extra_std).clamp(-5, 5)
             z = torch.cat([z, e], dim=1)
@@ -162,7 +169,8 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     model = Pretrained(arch, pretrained=pretrained, dropout=m.get("dropout", 0.0), prior=prior,
                        checkpointing=m.get("checkpointing", False), kwargs=m.get("kwargs"),
                        n_extra=len(feature_names(cfg)), head_hidden=m.get("head_hidden", 0),
-                       n_aux=aux_outputs(cfg), tiles=bool(cfg.get("data", {}).get("tiles")))
+                       n_aux=aux_outputs(cfg), tiles=bool(cfg.get("data", {}).get("tiles")),
+                       overview=bool(cfg.get("data", {}).get("overview")))
     if pretrained and m.get("init"):
         # model.init: the backbone's weights after src/pretrain.py, instead of timm's
         model.backbone.load_state_dict(torch.load(m["init"], map_location="cpu", weights_only=False)["backbone"])

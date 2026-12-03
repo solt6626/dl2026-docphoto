@@ -47,7 +47,7 @@ def main() -> None:
         names = feature_names(cfg)
         extra = load_features(cfg, "test", sub["image_id"], names) if names else None
         ds = Photos(paths, size=cfg["data"]["image_size"], extra=extra, colour=cfg["data"].get("colour", False),
-                    tiles=cfg["data"].get("tiles", 0))
+                    tiles=cfg["data"].get("tiles", 0), overview=cfg["data"].get("overview", False))
         if cfg["train"].get("tta"):      # the mean over the flips and turns the model was trained with
             preds.append(predict_views(model, ds, views(cfg["data"]["image_size"]), a.batch_size, a.workers,
                                        cfg["train"]["amp"]))
