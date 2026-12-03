@@ -1,0 +1,41 @@
+# configs/vit_b_dinov3_page_tiles_overview.yaml, starting from the backbone that configs/vit_b_dinov3_page_ink_aug_rank.yaml
+# pretrained to rank pages by readability (src/pretrain.py, task rank; run that pretraining first).
+#   python -m src.pretrain --config configs/vit_b_dinov3_page_ink_aug_rank.yaml
+#   python -m src.train --fold 0 --config configs/vit_b_dinov3_page_tiles_overview_rank.yaml --out models/vit_b_dinov3_page_tiles_overview_rank
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/page_ink       # the flattened pages written by python -m src.pages
+  page_ink: 0.5                  # how the page is chosen among SAM's masks (src/page.py)
+  cache_size: 2048               # the page at its own resolution in the photograph (src/pages.py)
+  image_size: 384                # one tile's side
+  tiles: 6                       # tiles per page (src/data.py text_tiles)
+  overview: true                 # and the whole page shrunk into one more square, first
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_dinov3.lvd1689m              # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+  init: models/pretrain/vit_b_dinov3_page_ink_aug_rank.pt     # the backbone after src/pretrain.py (task rank)
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16                  # not used with tiles: where they are cut moves instead
+  amp: true
+  num_workers: 6
+  augment: dihedral              # dihedral: every flip and quarter turn that keeps the canvas's shape (src/data.py)
+  tta: true                      # predict as the mean over those views (each tile turned alike)
+
+wandb:
+  project: snap-or-retake
