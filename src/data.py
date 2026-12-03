@@ -275,6 +275,73 @@ def tone(x: np.ndarray, strength: float) -> np.ndarray:
     return lut.round().astype(np.uint8)[x]
 
 
+DEGRADATIONS = ("blur", "motion", "resolution", "noise", "jpeg")
+
+
+def degrade(x: np.ndarray, kind: str, level: float, angle: float = 0.0, noise=None) -> np.ndarray:
+    """uint8 grey page made harder to read: `kind` of DEGRADATIONS at `level` in [0, 1] (0: unchanged).
+
+    Each is something that makes an OCR engine misread strokes, and each only
+    gets worse as the level rises, for the same page: a Gaussian blur (sigma up
+    to 2.4 px), a straight motion streak (up to 12 px, at `angle` degrees), a
+    lower resolution (shrunk up to 3.5 times and enlarged back), sensor noise
+    (the same `noise` pattern, scaled up to 25 grey levels) and JPEG blocks
+    (quality down to 10).
+    """
+    if level <= 0:
+        return x
+    if kind == "blur":
+        return cv2.GaussianBlur(x, (0, 0), 0.4 + 2.0 * level)
+    if kind == "motion":
+        n = int(round(2 + 10 * level)) | 1                       # odd kernel length
+        k = np.zeros((n, n), np.float32)
+        k[n // 2] = 1.0
+        k = cv2.warpAffine(k, cv2.getRotationMatrix2D((n / 2 - 0.5, n / 2 - 0.5), angle, 1.0), (n, n))
+        return cv2.filter2D(x, -1, k / k.sum())
+    if kind == "resolution":
+        h, w = x.shape[:2]
+        s = 1.0 + 2.5 * level
+        small = cv2.resize(x, (max(1, round(w / s)), max(1, round(h / s))), interpolation=cv2.INTER_AREA)
+        return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+    if kind == "noise":
+        return np.clip(x + noise * 25.0 * level, 0, 255).round().astype(np.uint8)
+    if kind == "jpeg":
+        _, buf = cv2.imencode(".jpg", x, [cv2.IMWRITE_JPEG_QUALITY, int(round(90 - 80 * level))])
+        return cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
+    raise ValueError(kind)
+
+
+class RankPairs(Photos):
+    """Pairs of the same page for src/pretrain.py's ranking task, no labels: (easier, harder).
+
+    The page goes through the same random view and shift as in training, then
+    one degradation of DEGRADATIONS at two levels, the second at least `gap`
+    above the first; half the time the first is the page itself. Only the
+    degradation tells the two apart, so ranking them asks the network what
+    makes strokes hard to read.
+    """
+
+    def __init__(self, paths, size=768, max_shift: int = 16, gap: float = 0.15):
+        super().__init__(paths, size=size, augment="dihedral", max_shift=max_shift)
+        self.gap = gap
+
+    def __getitem__(self, i: int):
+        x = letterbox(self.paths[i], self.size)
+        H, W = self.hw
+        x = view(x, int(np.random.choice(views(self.size))))
+        s = self.max_shift
+        pad = np.pad(x, ((s, s), (s, s)), constant_values=GREY)
+        dy, dx = np.random.randint(0, 2 * s + 1, size=2)
+        x = np.ascontiguousarray(pad[dy:dy + H, dx:dx + W])
+        kind = DEGRADATIONS[np.random.randint(len(DEGRADATIONS))]
+        lo = 0.0 if np.random.rand() < 0.5 else np.random.uniform(0, 1 - self.gap)
+        hi = np.random.uniform(lo + self.gap, 1.0)
+        angle = np.random.uniform(0, 180)
+        noise = np.random.randn(H, W).astype(np.float32) if kind == "noise" else None
+        a, b = (torch.from_numpy(degrade(x, kind, lv, angle, noise)[None].copy()).float().div_(255) for lv in (lo, hi))
+        return a, b, DEGRADATIONS.index(kind)
+
+
 def worker_init(worker_id: int) -> None:
     # each DataLoader worker gets its own numpy stream, derived from torch's seed
     np.random.seed(torch.initial_seed() % 2**32)

@@ -25,8 +25,18 @@ pull a pretrained backbone towards what painting needs and away from what it
 knew; its own features keep it where it was, while it gets used to the test
 photographs.
 
-Plain vision transformers only (the patch tokens are what gets hidden). The
-backbone's weights, and nothing else, go to `pretrain.out`.
+`pretrain.task: rank` asks for something closer to the label instead (as in
+RankIQA, Liu et al., 2017): every page is shown twice, the second time made
+harder to read by one degradation of src/data.py (blur, motion, a lower
+resolution, noise, JPEG; `RankPairs`), and the network, with its usual head,
+has to give the easier one the higher score (a logistic loss on the
+difference). Which page is the harder one is known without any label, so the
+test photographs take part as well. Painting pixels back only asked how the
+strokes look; ranking asks how readable they are, and on the test
+photographers' own pages.
+
+Plain vision transformers only for the painting (the patch tokens are what gets
+hidden). The backbone's weights, and nothing else, go to `pretrain.out`.
 """
 from __future__ import annotations
 
@@ -44,7 +54,7 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import Photos, cache_path, size_name, test_table, train_table, worker_init
+from src.data import DEGRADATIONS, Photos, RankPairs, cache_path, size_name, test_table, train_table, worker_init
 from src.model import build_model
 from src.optim import lr_at
 
@@ -68,11 +78,75 @@ def random_mask(n: int, grid: tuple[int, int], unit: int, ratio: float, dev) -> 
     return m[:, :gh, :gw]
 
 
+def rank(cfg: dict) -> None:
+    """`pretrain.task: rank`: the easier of two versions of the same page must get the higher score."""
+    d, t, pt = cfg["data"], cfg["train"], cfg["pretrain"]
+    arch = cfg["model"]["arch"]
+    name = f"{arch.split('.')[0]}_{size_name(d['image_size'])}_rank"
+    tracking.start({**cfg, "out": pt["out"]}, name, group=Path(pt["out"]).stem, job_type="pretrain")
+    seed_everything(cfg["seed"])
+
+    paths = ([cache_path(cfg, "train", i) for i in train_table(cfg)["image_id"]]
+             + [cache_path(cfg, "test", i) for i in test_table(cfg)["image_id"]])
+    ds = RankPairs(paths, size=d["image_size"], max_shift=t["max_shift"], gap=pt.get("gap", 0.15))
+    dl = DataLoader(ds, batch_size=pt.get("batch_size", t["batch_size"]), shuffle=True, drop_last=True,
+                    num_workers=t["num_workers"], pin_memory=True,
+                    generator=torch.Generator().manual_seed(cfg["seed"]),
+                    worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0)
+    print(f"{name}: {len(ds)} pages ({len(paths) - len(train_table(cfg))} of them test), no labels")
+
+    dev = device()
+    model = build_model({**cfg, "model": {k: v for k, v in cfg["model"].items() if k != "init"}}).to(dev)
+    bb = model.backbone
+    decay = [q for q in bb.parameters() if q.ndim > 1]
+    rest = [q for q in bb.parameters() if q.ndim <= 1]
+    opt = torch.optim.AdamW([{"params": decay, "weight_decay": t["weight_decay"], "lr": pt["lr"]},
+                             {"params": rest, "weight_decay": 0.0, "lr": pt["lr"]},
+                             {"params": model.head.parameters(), "weight_decay": 0.0,
+                              "lr": pt["lr"] * t.get("head_lr_mult", 1.0)}])
+    total = pt["epochs"] * len(dl)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
+
+    for epoch in range(1, pt["epochs"] + 1):
+        model.train()
+        start, losses, right = time.time(), [], np.zeros((2, len(DEGRADATIONS)))
+        for a, b, kind in dl:
+            n = a.shape[0]
+            x = torch.cat([a, b]).to(dev, non_blocking=True)
+            with autocast(dev, t["amp"]):
+                s = model(x).float()
+            diff = s[:n] - s[n:]                       # easier minus harder: should be positive
+            loss = F.softplus(-diff).mean()
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            losses.append(loss.item())
+            np.add.at(right, (0, kind.numpy()), (diff > 0).cpu().numpy())
+            np.add.at(right, (1, kind.numpy()), 1)
+        acc = right[0] / right[1].clip(1)
+        row = {"epoch": epoch, "rank_loss": float(np.mean(losses)), "rank_acc": float(right[0].sum() / right[1].sum()),
+               **{f"acc_{k}": float(v) for k, v in zip(DEGRADATIONS, acc)}, "seconds": round(time.time() - start)}
+        tracking.log({**row, "lr": sched.get_last_lr()[0]})
+        print("  " + "  ".join(f"{k} {v:.4f}" if isinstance(v, float) else f"{k} {v}" for k, v in row.items()),
+              flush=True)
+
+    out = Path(pt["out"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"backbone": bb.state_dict(), "config": cfg}, out)
+    tracking.finish({"rank_loss": row["rank_loss"], "rank_acc": row["rank_acc"]})
+    print(f"-> {out}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", required=True)
     a = ap.parse_args()
     cfg = load_config(a.config)
+    if cfg["pretrain"].get("task") == "rank":
+        rank(cfg)
+        return
     d, t, pt = cfg["data"], cfg["train"], cfg["pretrain"]
     arch = cfg["model"]["arch"]
     name = f"{arch.split('.')[0]}_{size_name(d['image_size'])}_mim"
