@@ -1,0 +1,38 @@
+# configs/vit_b_dinov3_page_ink_aug.yaml with every training page blurred by a random sigma up to 0.7 px:
+# the test phones keep about half the fine detail of the training ones at the same rated quality.
+#   python -m src.train --fold 0 --config configs/vit_b_dinov3_page_ink_aug_soft.yaml --out models/vit_b_dinov3_page_ink_aug_soft
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/page_ink       # the flattened pages written by python -m src.pages
+  page_ink: 0.5                  # how the page is chosen among SAM's masks (src/page.py)
+  cache_size: 1024
+  image_size: [896, 640]         # height, width: portrait, close to A4 (297 / 210)
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_dinov3.lvd1689m              # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  soften: 0.7                    # src/data.py Photos
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+  augment: dihedral              # dihedral: every flip and quarter turn that keeps the canvas's shape (src/data.py)
+  tta: true                      # predict as the mean over those views
+
+wandb:
+  project: snap-or-retake
