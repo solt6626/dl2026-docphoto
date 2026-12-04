@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
@@ -48,6 +48,7 @@ from src.loss import loss_fn
 from src.model import build_model, feature_names
 from src.optim import lr_at, param_groups, pull_to_start
 from src.targets import aux_loss, aux_targets
+from src.testlike import test_like_weights
 
 
 def pixel_stats(ds: Photos, n: int = 200) -> tuple[float, float]:
@@ -123,8 +124,12 @@ def main() -> None:
                     tone=t.get("tone", 0.0) if augment else 0.0,
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
         g = torch.Generator().manual_seed(cfg["seed"])
-        return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
-                          num_workers=t["num_workers"], pin_memory=True, generator=g,
+        sampler = None
+        if augment and t.get("test_like"):          # draw the test-like photographs more often
+            w = test_like_weights(t["test_like"], rows["image_id"])
+            sampler = WeightedRandomSampler(torch.from_numpy(w), len(w), replacement=True, generator=g)
+        return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment and sampler is None, sampler=sampler,
+                          drop_last=augment, num_workers=t["num_workers"], pin_memory=True, generator=g,
                           worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0)
 
     train_dl = loader(tr, augment=True)
