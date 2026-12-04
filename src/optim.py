@@ -47,11 +47,28 @@ def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
         for name, p in model.named_parameters():
             if not name.startswith("backbone."):
                 head.setdefault(p.ndim > 1, []).append(p)
-        return groups + [{"params": ps, "weight_decay": weight_decay if decay else 0.0, "lr": lr * head_lr_mult}
-                         for decay, ps in head.items()]
+        return [{**g, "head": False} for g in groups] + [
+            {"params": ps, "weight_decay": weight_decay if decay else 0.0, "lr": lr * head_lr_mult, "head": True}
+            for decay, ps in head.items()]
     groups: dict[tuple[bool, bool], list] = {}
     for name, p in model.named_parameters():
         groups.setdefault((name.startswith(("head.", "aux_head.")), p.ndim > 1), []).append(p)
     return [{"params": ps, "weight_decay": weight_decay if decay else 0.0,
-             "lr": lr * (head_lr_mult if head else 1.0)}
+             "lr": lr * (head_lr_mult if head else 1.0), "head": head}
             for (head, decay), ps in groups.items()]
+
+
+@torch.no_grad()
+def pull_to_start(opt: torch.optim.Optimizer, start: dict, strength: float) -> None:
+    """L2-SP (Li et al., 2018) in decoupled form: every backbone weight moves back towards its pretrained value.
+
+    Like AdamW's weight decay, but towards the starting point instead of
+    zero: after each step a parameter loses `lr * strength` of its distance
+    from where it started. Fine-tuning can still move it, but drifting far
+    from the pretrained features costs more the further it goes.
+    """
+    for g in opt.param_groups:
+        if g.get("head"):
+            continue
+        for p in g["params"]:
+            p.add_(start[p] - p, alpha=g["lr"] * strength)

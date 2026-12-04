@@ -46,7 +46,7 @@ from src.evaluate import predict, predict_views, rmse
 from src.features import load_features
 from src.loss import loss_fn
 from src.model import build_model, feature_names
-from src.optim import lr_at, param_groups
+from src.optim import lr_at, param_groups, pull_to_start
 from src.targets import aux_loss, aux_targets
 
 
@@ -152,10 +152,13 @@ def main() -> None:
     # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; the
     # scheduler is stepped after every batch, so `total` counts batches.
     # train.layer_decay: lower rates for the backbone's lower layers (src/optim.py).
+    # train.sp: the backbone is pulled back towards its pretrained weights
+    # after every step (L2-SP, src/optim.py).
     opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("head_lr_mult", 1.0),
                                          t.get("layer_decay")))
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
+    sp_start = ({p: p.detach().clone() for p in model.backbone.parameters()} if t.get("sp") else None)
     # train.ema: a running average of the weights, `ema` the decay per step,
     # started after the `ema_start` fraction of the steps (until then it is a
     # copy). The average is what is validated, saved and predicted with: the
@@ -192,6 +195,8 @@ def main() -> None:
             # making a huge step; in a normal step it does nothing.
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
+            if sp_start is not None:
+                pull_to_start(opt, sp_start, t["sp"])
             sched.step()
             step += 1
             if ema:
