@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The two selected submissions, from the checkpoints of the README's "Checkpoints" section
 # (downloaded to models/<config name>/, or trained again with scripts/train_final.sh).
-# Run inside the container, after src.prepare and src.pages:
+# Run inside the container, after src.prepare and both src.pages runs (README, "The data"):
 #   docker compose run --rm dev bash scripts/final.sh
 # A checkpoint given n times counts n times in the average (src.predict runs it once).
 set -euo pipefail

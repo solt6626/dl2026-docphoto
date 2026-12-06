@@ -94,11 +94,16 @@ data/raw/sample_submission.csv    the image_id of every test photograph
 experiment log also reads `train_consensus.csv` from the training dataset.
 
 Then resize every photograph once, and cut out the pages (both for training
-and test photographs; about 3 and 12 minutes on a GPU):
+and test photographs; about 3 minutes, then 12 for each page cut, on a GPU).
+There are two page cuts. The page ViTs read `data/work/page_ink`, where SAM's
+masks with less than half the ink of the inkiest one are dropped first, so a
+fold or a shadow cannot cut the text off. The page ConvNeXts read the older
+`data/work/page`, without that rule:
 
 ```bash
 docker compose run --rm dev python -m src.prepare
 docker compose run --rm dev python -m src.pages --config configs/vit_b_dinov3_page_ink_aug.yaml
+docker compose run --rm dev python -m src.pages --config configs/convnext_t_in22k_page.yaml
 ```
 
 ## Reproduce the selected submissions
@@ -115,7 +120,7 @@ docker compose run --rm dev python -m src.pages --config configs/vit_b_dinov3_pa
    ```
 
    `scripts/final.sh` writes `submissions/c4_c2_lsoft.csv` and
-   `submissions/c2_f3_soft2seeds_tl.csv`, about half an hour each on an RTX
+   `submissions/c2_f3_soft2seeds_tl.csv`, about an hour each on an RTX
    3080. Every checkpoint is given as many times as it counts in the average.
    Another GPU does the arithmetic in a slightly different order, so expect
    differences in the fifth decimal.
@@ -156,7 +161,7 @@ The last line is step 24 (0.0947). A few configs need something first:
 a config with `model.init` (steps 7, 9, 13, 14) needs
 `python -m src.pretrain --config <config>` (the config whose name the
 `init` path carries); a config whose `data.work` folder is not written yet
-(steps 4 and 5: `data/work/page`; step 10: a 2048 px page cache) needs
+(step 10: a 2048 px page cache) needs
 `python -m src.pages --config <that config>`.
 
 Before training a changed config, `python scripts/sanity.py --config <config>`
