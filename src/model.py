@@ -126,7 +126,7 @@ class Pretrained(nn.Module):
         init_head(last, prior)
         self.aux_head = nn.Linear(width, n_aux) if n_aux else None
 
-    def forward(self, x: torch.Tensor, extra: torch.Tensor | None = None, aux: bool = False):
+    def forward(self, x: torch.Tensor, extra: torch.Tensor | None = None, aux: bool = False, feats: bool = False):
         x = (x.expand(-1, 3, -1, -1) - self.in_mean) / self.in_std
         f = self.backbone.forward_features(x)
         if f.ndim == 3:                       # a transformer's tokens (N, L, C): drop the class/register tokens
@@ -139,6 +139,8 @@ class Pretrained(nn.Module):
             z = torch.cat([z, e], dim=1)
         z = self.drop(z)
         logit = self.head(z).squeeze(1)
+        if feats:                             # train.dann: the pooled features too, for the domain head
+            return logit, z
         return (logit, self.aux_head(z)) if aux else logit
 
 
