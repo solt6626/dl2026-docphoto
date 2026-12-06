@@ -1,103 +1,86 @@
-# The reference solution
+# Snap or Retake: Document Photo Usability
 
-This is the model behind the **Reference solution** line on the leaderboard of
-the **Snap or Retake: Document Photo Usability** competition, and a repository
-you can start the competition from. It is lab 4's network with a setting from
-lab 4 that works well enough, trained on all the training photographs: a small
-convolutional network of 25 thousand weights, trained from scratch on grey
-768 × 768 px pages. About four hundred lines of Python.
+One photograph of a printed page in, one number out: how much of the page an
+OCR engine would read correctly (usability = 1 − character error rate). The
+solution is a weighted average of 13 fine-tuned networks: DINOv3 vision
+transformers and ConvNeXts, some looking at the whole photograph and some at
+the page cut out of it and flattened.
 
-**Using it is a suggestion, not a requirement.** You may build on your lab
-repositories, on the course template or on anything else you write. Whatever
-you build on, the reference is the starting point you are measured from: the
-signature line below is defined by its score, and the first row of your
-experiment log is the reference, scored on the same four folds as everything
-after it (`assign_folds` in `src/data.py`).
+| RMSE | 4-fold CV by `group_strict` | public leaderboard |
+|---|---|---|
+| the course's reference solution | 0.194 | 0.216 |
+| **this solution** (`c4_c2_lsoft.csv`) | **0.0947** (step 24 of `EXPERIMENTS.md`, the last that improved) | **0.10230** |
+| second selection (`c2_f3_soft2seeds_tl.csv`) | 0.0947 (step 24) | 0.10235 |
 
-For the signature you improve on the reference in at least four validated
-steps, and your selected submission must reach a private RMSE at least 25 %
-below the reference's, that is **0.157 or lower** (`practices/README.md`,
-section 6).
+`EXPERIMENTS.md` has every step from the reference to this, the ones that did
+not help included.
 
-| RMSE | 4-fold CV by `group_strict` | public leaderboard | private leaderboard |
-|---|---|---|---|
-| constant (the training mean, 0.748) | 0.230 | 0.280 | 0.275 |
-| **this reference** | **0.194** | **0.216** | **0.210** |
-| the signature line | | | 0.157 |
+## The model
 
-**The leaderboard numbers are higher than the cross-validation ones, for every
-model.** The test pages are new layouts photographed with other phones in other
-rooms, and their labels are more spread out: even the constant does worse
-there. Compare your models with each other on the folds; the leaderboard tells
-you where you stand, not which of two close variants is better.
+Every network is a pretrained backbone with a small regression head,
+fine-tuned for 12 epochs on all 1841 training photographs (AdamW, warm-up then
+cosine, MSE on a sigmoid output, the last epoch kept), with random flips and
+quarter turns; at prediction time each one averages over the same flips and
+turns. The two submissions differ only in the page ViT-L.
 
-One run takes about 2 minutes on an NVIDIA RTX 3500 Ada laptop GPU and about
-20 minutes on **four laptop CPU cores**, so the reference itself needs no GPU.
-What you build on it probably will (see [below](#without-a-gpu-of-your-own)).
+| network | input | config | seeds | share |
+|---|---|---|---|---|
+| DINOv3 ViT-L/16 | the page, training pages softened | `vit_l_dinov3_page_ink_aug_soft` | 42, 43 | 25 % |
+| DINOv3 ViT-L/16 | the whole photograph | `vit_l_dinov3_aug` | 42, 43, 44 | 25 % |
+| DINOv3 ViT-B/16 | the page, training pages softened | `vit_b_dinov3_page_ink_aug_soft` | 42, 43 | 12.5 % |
+| DINOv3 ViT-B/16 | the page, test-like photographs drawn more often | `vit_b_dinov3_page_ink_aug_tl` | 42 | 6.25 % |
+| DINOv3 ViT-B/16 | the whole photograph | `vit_b_dinov3` | 42, 43 | 12.5 % |
+| ConvNeXt-T (ImageNet-22k) | the page with and without flips, the whole photograph | `convnext_t_in22k_page_aug`, `_page`, `_aug` | 42 | 18.75 % |
+
+In `c2_f3_soft2seeds_tl.csv` the first row is the plain page ViT-L
+(`vit_l_dinov3_page_ink_aug`, seeds 42, 43, 44) instead.
+
+* **The page.** Segment Anything finds the sheet in the photograph, and the
+  page is warped out of the original at its own resolution, square on, and
+  shown at 896 × 640 px (`src/page.py`, `src/pages.py`). The text is larger
+  than in the whole photograph at the same input size, and the label is about
+  the page alone.
+* **The whole photograph**, letterboxed to 768 × 768 px, is the second view:
+  when the page cut misses text or a shadow, the average still has it.
+* **Softening.** The test photographs come from other phones. Measured at full
+  resolution, they keep about half the fine detail of the training ones at the
+  same quality, and in training fine detail goes with a high label, so a
+  network rates the test photographs too low. A random blur (sigma up to
+  0.7 px) on every training page teaches it to look past that. Out of fold
+  this changes nothing; on the leaderboard it was the largest single gain of
+  the last steps.
+* **Weights.** The ViT-Ls have twice the share of the ViT-Bs on the same
+  input (step 17: each is the best model on its input); the ConvNeXts keep a
+  small share (step 19: on the public board they still cancel some of the
+  transformers' mistakes).
 
 ## Set it up
 
-This folder is lab 3's Docker environment plus the reference code. How you
-keep it in git is up to you: a new repository of its own (the simplest, and
-what the commands below do), or a separate branch of a repository you already
-have. Whichever you choose, the repository you hand in must have **only your
-solution on its `main` branch** ([What you hand in](#what-you-hand-in)).
-
-```bash
-git -C <course> pull                                           # Linux, macOS, Git Bash
-cp -r <course>/reference_solution ~/snap-or-retake
-cd ~/snap-or-retake
-git init && git add . && git commit -m "reference solution"
-```
-
-```powershell
-git -C <course> pull                                           # Windows PowerShell
-Copy-Item -Recurse <course>\reference_solution $HOME\snap-or-retake
-cd $HOME\snap-or-retake
-git init; git add .; git commit -m "reference solution"
-```
-
-Commit it as it is before you change anything, so your own changes show up as
-diffs against the reference. Push it to a **private** repository: rule 7 asks
-for the code behind your submission.
-
-**Docker**, as in lab 3:
+Docker, as in lab 3. From the repository root:
 
 ```bash
 cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
-docker compose build          # instant if lab 3's image is still there: same name, same content
+docker compose build
 docker compose run --rm dev python scripts/check_env.py
 ```
 
-**On a machine with an NVIDIA GPU** the GPU has to be switched on, in one of
-two ways (pick one):
+**GPU.** Uncomment the `COMPOSE_FILE` line for your operating system in
+`.env`; `check_env.py` then prints the card's name. Training needs a card with
+10 GB (RTX 3080: the ViT-Ls use gradient checkpointing at batch 8);
+predicting works on smaller ones.
 
-* **once, in `.env`** (recommended): uncomment the `COMPOSE_FILE` line for your
-  operating system. Every command in this README then uses the GPU as written;
-* **or in every command**: leave `.env` alone and put
-  `-f docker-compose.yml -f docker-compose.gpu.yml` after `docker compose`, for
-  example
-  `docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm dev python scripts/check_env.py`.
+**Weights & Biases.** Every training run logs to the project `snap-or-retake`.
+Put a key from https://wandb.ai/authorize after `WANDB_API_KEY=` in `.env`, or
+set `WANDB_MODE=disabled` there. Logging never changes a result.
 
-Either way, `check_env.py` then prints a `gpu` line with the card's name; if it
-says `not available`, the run is on the CPU.
-
-**Weights & Biases**, as in labs 3 and 4: every training run logs to it
-([below](#weights--biases)). Paste your key from https://wandb.ai/authorize
-into `.env` after `WANDB_API_KEY=` now; your lab-3 `.env` has it already.
+**Network.** The first run of `src.pages` and of each training config
+downloads pretrained weights from the Hugging Face hub (see *External
+resources*) into `.cache/` in the repository. Prediction from the checkpoints
+downloads nothing.
 
 ## The data
 
-Two downloads, from two places. `data/raw/` in this repository is empty
-(only a `.gitkeep`): you put the files there yourself, and nothing in `data/`
-goes into git.
-
-| what | where it comes from |
-|---|---|
-| `train.csv`, `train/` (1841 .jpg) | **the training dataset released earlier**, the one you used in the labs. Copy both from your lab repository's `data/raw/`, or download the dataset again: its link is in the competition's *Data* description |
-| `test/` (1628 .jpg), `sample_submission.csv` | **the competition**: its *Data* tab, *Download All* |
-
-Unpack them so that exactly these four exist:
+Nothing in `data/` goes into git. Put these into `data/raw/`:
 
 ```
 data/raw/train.csv                the labels and the grouping columns
@@ -106,224 +89,152 @@ data/raw/test/                    1628 test photographs
 data/raw/sample_submission.csv    the image_id of every test photograph
 ```
 
-## Run it
+`train.csv` and `train/` come from the course's training dataset, `test/` and
+`sample_submission.csv` from the competition's *Data* tab. Step 8 of the
+experiment log also reads `train_consensus.csv` from the training dataset.
 
-Three commands, from the repository root:
-
-```bash
-docker compose run --rm dev python -m src.prepare                   # resize once, ~3 min
-docker compose run --rm dev python -m src.train --fold all          # train on every photograph
-docker compose run --rm dev python -m src.predict models/reference/smallcnn_768_foldall_seed42.pt
-```
-
-The last one writes `submissions/reference.csv`. Check it before you upload
-it:
+Then resize every photograph once, and cut out the pages (both for training
+and test photographs; about 3 and 12 minutes on a GPU):
 
 ```bash
-docker compose run --rm dev python scripts/check_submission.py submissions/reference.csv
+docker compose run --rm dev python -m src.prepare
+docker compose run --rm dev python -m src.pages --config configs/vit_b_dinov3_page_ink_aug.yaml
 ```
 
-Its score will be close to the reference line but probably not equal to it:
-another seed moves the private score anywhere between 0.204 and 0.216, and
-another GPU or a CPU does the arithmetic in a slightly different order.
+## Reproduce the selected submissions
 
-## Validate on the folds
+1. Download the checkpoints (section *Checkpoints*) into the repository, so
+   that they sit at `models/<config name>/<file>.pt`, as in the table there.
+   Check them with `sha256sum -c SHA256SUMS` from the download folder.
+2. Prepare the data as above.
+3. Predict:
 
-**Why not just use the leaderboard.** Kaggle scores every upload on all test
-photographs but shows you only part of the result. The **public leaderboard**
-is the RMSE on about a third of the test pages, shown right after each upload.
-The **private leaderboard** is the RMSE on the other two thirds; it stays
-hidden until the deadline, and it alone decides the ranking and the signature
-line. A third of the pages is a handful of sheets, so two versions of a model
-that differ by a few thousandths on the public board are often in the opposite
-order on the private one. Worse, every choice you make by looking at the public
-score fits those few pages a little more: after a few weeks of tuning on it,
-the public score flatters you and the private one, revealed at the end, does
-not. With five uploads a day you also cannot test much there. The folds have
-none of these problems: they are yours, as many runs as you like, and the
-photographs they hold out never shaped the model.
+   ```bash
+   docker compose run --rm dev bash scripts/final.sh
+   docker compose run --rm dev python scripts/check_submission.py submissions/c4_c2_lsoft.csv
+   ```
 
-Train on three folds and score the fourth:
+   `scripts/final.sh` writes `submissions/c4_c2_lsoft.csv` and
+   `submissions/c2_f3_soft2seeds_tl.csv`, about half an hour each on an RTX
+   3080. Every checkpoint is given as many times as it counts in the average.
+   Another GPU does the arithmetic in a slightly different order, so expect
+   differences in the fifth decimal.
+
+## Train it again
+
+The same data preparation, plus the train-vs-test classifier that the test-like
+ViT-B draws its photographs by (no label is used, only which set a photograph
+is in):
 
 ```bash
-docker compose run --rm dev python -m src.train --fold 0             # folds 1-3 train, fold 0 validates
+docker compose run --rm dev python -m src.testlike --config configs/vit_b_dinov3_feat.yaml
+docker compose run --rm dev bash scripts/train_final.sh
+docker compose run --rm dev bash scripts/final.sh
 ```
 
-It prints the validation RMSE after every epoch and writes the predictions to
-`models/reference/*_val.csv`. Run all four (`--fold 0`, `1`, `2`, `3`); the
-number to compare is the RMSE of the four validation files pooled together,
-the out-of-fold RMSE, which is 0.194 for the reference. The fold split is by
-`group_strict` (lab 3): the six strict units of the training set are dealt
-into 4 folds of 370 to 560 photographs, and no page or layout is on both
-sides.
+`scripts/train_final.sh` trains all 16 checkpoints of both submissions on all
+training photographs, about 13 hours on an RTX 3080 (a ViT-L 75 minutes, a
+ViT-B 26, a ConvNeXt 7). It skips a checkpoint that is already there, so it can
+be stopped and started again. The seeds are fixed, but GPU arithmetic is not
+bit-exact, so a retrained model differs a little from the downloaded one.
 
-Everything that changes the result is in `configs/reference.yaml`. To try
-something, copy it (`cp configs/reference.yaml configs/my_try.yaml`), change
-the copy, and pass `--config configs/my_try.yaml` to `train`. Keep every
-config you submitted from; rule 7 asks you to reproduce the submission.
+## Check a step of the experiment log
 
-## Before a long run: the checks
-
-Whenever you change the network, the loss or the input, run lab 4's checks
-before you spend an hour of training on the change:
+Every row of `EXPERIMENTS.md` names its configs. Train the four folds of a
+config, then score them, alone or as the step's weighted average:
 
 ```bash
-docker compose run --rm dev python scripts/sanity.py --config configs/my_try.yaml
+for k in 0 1 2 3; do
+  docker compose run --rm dev python -m src.train --fold $k --config configs/vit_b_dinov3_page_ink_aug_soft.yaml --out models/vit_b_dinov3_page_ink_aug_soft
+done
+python scripts/oof.py models/vit_b_dinov3_page_ink_aug_soft
+python scripts/oof.py models/vit_b_dinov3:6 models/vit_b_dinov3_page_ink_aug_soft:6 models/vit_l_dinov3_page_ink_aug:12 \
+  models/vit_l_dinov3_aug:12 models/convnext_t_in22k_page_aug:1 models/convnext_t_in22k_page:1 models/convnext_t_in22k_aug:1
 ```
 
-They take seconds on a GPU and a minute or two on a CPU, and each prints PASS
-or FAIL:
+The last line is step 24 (0.0947). A few configs need something first:
+a config with `model.init` (steps 7, 9, 13, 14) needs
+`python -m src.pretrain --config <config>` (the config whose name the
+`init` path carries); a config whose `data.work` folder is not written yet
+(steps 4 and 5: `data/work/page`; step 10: a 2048 px page cache) needs
+`python -m src.pages --config <that config>`.
 
-1. **one forward pass**: one finite number per photograph, a prediction in [0, 1];
-2. **the loss before training**: about the loss of predicting the training
-   mean, because the output bias starts there;
-3. **overfit one batch**: trained on 16 photographs only, the loss falls below
-   0.001. If it cannot, there is a bug, and more data will not fix it;
-4. **the same seed twice**: two short runs from one seed give the same losses,
-   or no two of your runs can be compared.
+Before training a changed config, `python scripts/sanity.py --config <config>`
+runs lab 4's checks (one forward pass, the starting loss, overfitting one
+batch, the same seed twice) in seconds.
 
-The checks use the network (`src/model.py`), the image size of the config, and
-the loss with its prediction (`src/loss.py`), the same ones `train.py` and
-`predict.py` use. A failed check exits with an error, so
-`python scripts/sanity.py --config ... && python -m src.train ...` never starts
-a run that cannot learn.
+## Checkpoints
 
-## Weights & Biases
+**Download: `<link>`** (private; 16 files, 11 GB, the folder holds
+`SHA256SUMS`). `c4_c2_lsoft.csv` uses the first 13, `c2_f3_soft2seeds_tl.csv`
+all but the two softened page ViT-Ls.
 
-Every run of `src.train` logs its config, its curves (training and validation
-RMSE, learning rate, per epoch) and its final validation RMSE to the W&B
-project `snap-or-retake`. The four fold runs of one experiment share a group
-named after their `--out` folder, so `models/lr1e-3` shows up as the group
-`lr1e-3`. `EXPERIMENTS.md` stays the record you hand in; W&B is where you
-compare curves and look up what a run did.
+| file (under `models/`) | MB | SHA-256 |
+|---|---|---|
+| `vit_l_dinov3_page_ink_aug_soft/vit_large_patch16_dinov3_896x640_foldall_seed42.pt` | 1212 | `fc765e19e098685a96639e49870e5fb99ff3b4b7b93f0966f7b4835f5a24f3b7` |
+| `vit_l_dinov3_page_ink_aug_soft/vit_large_patch16_dinov3_896x640_foldall_seed43.pt` | 1212 | `bf53a5ffb9dfe4f26a34b8d3714063879d546c51b7b431799bfd63ec8f47329c` |
+| `vit_l_dinov3_aug/vit_large_patch16_dinov3_768_foldall_seed42.pt` | 1212 | `4895cc0ff1dbc5a0597d22c5577e506197c9553fbccb06e678e8bfd095dacac6` |
+| `vit_l_dinov3_aug/vit_large_patch16_dinov3_768_foldall_seed43.pt` | 1212 | `aa6cd73ee0014492aef7ac4f55e32317311a6fc3675c55cf08bfd84a6343fa4f` |
+| `vit_l_dinov3_aug/vit_large_patch16_dinov3_768_foldall_seed44.pt` | 1212 | `c685db77f443fac0f461c675ca8ad20c04729d6527a66381fd0cbf0b29366196` |
+| `vit_b_dinov3_page_ink_aug_soft/vit_base_patch16_dinov3_896x640_foldall_seed42.pt` | 343 | `493b424d1640841ace347cfb2d3a38d71443d31537b7bb06f287ecc0483118dc` |
+| `vit_b_dinov3_page_ink_aug_soft/vit_base_patch16_dinov3_896x640_foldall_seed43.pt` | 343 | `fc013296fd89d79041564ab72512da46cf864ea2d1e4e67e47b749f813019be7` |
+| `vit_b_dinov3_page_ink_aug_tl/vit_base_patch16_dinov3_896x640_foldall_seed42.pt` | 343 | `ebe674f9184ce4354c0176b7dcbffd45cf185bcd8cf794dcb4a96eaa2b78990b` |
+| `vit_b_dinov3/vit_base_patch16_dinov3_768_foldall_seed42.pt` | 343 | `d7e86306f98a17128c63636cd5548387d310aabe8c05ae725f6dc824a341d52b` |
+| `vit_b_dinov3/vit_base_patch16_dinov3_768_foldall_seed43.pt` | 343 | `8699509f0f91022524922ecb706c92f6bce62173612c3d06b971e18ed650243a` |
+| `convnext_t_in22k_page_aug/convnext_tiny_896x640_foldall_seed42.pt` | 111 | `980a0f3e041cea03a328df379d378ecb389744c46fe3d28a24fb0cfd194ea7e0` |
+| `convnext_t_in22k_page/convnext_tiny_896x640_foldall_seed42.pt` | 111 | `e253bc4416bcf59951f52430cb5678f739e5a56b2a99e7750400165711375ae0` |
+| `convnext_t_in22k_aug/convnext_tiny_768_foldall_seed42.pt` | 111 | `ce5a45ea9fe95761dc2024f432290ac67a5c20c4d5720cd0b29b4fcedd260195` |
+| `vit_l_dinov3_page_ink_aug/vit_large_patch16_dinov3_896x640_foldall_seed42.pt` | 1212 | `821804a1f209de46f9896abb5d00cafb94a536ad18e530372000d4fff4f0b5f2` |
+| `vit_l_dinov3_page_ink_aug/vit_large_patch16_dinov3_896x640_foldall_seed43.pt` | 1212 | `115c06ddf97fbcdf153f5cb5d716f0de2b29777ffda2e7d59ed2a7a6a69235b0` |
+| `vit_l_dinov3_page_ink_aug/vit_large_patch16_dinov3_896x640_foldall_seed44.pt` | 1212 | `f42f522416e3aa33b8d6e668472a129890e056746db11d3f94b0c643ab0aec40` |
 
-`WANDB_MODE` in `.env` decides where the logs go: `online` (the default),
-`offline` (into `wandb/`, uploaded later with `wandb sync wandb/offline-run-*`),
-or `disabled`. Without a key the run is logged anonymously, with a link you can
-claim later; without a network it falls back to offline. Logging never changes
-a result: the run starts before the seed is set.
+Each checkpoint holds its config, so `src.predict` rebuilds the network and the
+input size from the file alone.
 
-## What is in it, and why
+## What is in it
 
 | file | what |
 |---|---|
-| `configs/reference.yaml` | data paths, image size, the network's widths, the training schedule |
-| `src/config.py` | reads the config; the seed, the device, mixed precision |
-| `src/data.py` | the tables, the folds, the resize, the letterbox, the augmentation: everything that touches pixels |
-| `src/model.py` | the network, and loading it back from a checkpoint |
-| `src/loss.py` | the loss, and how the network's output becomes a prediction: change the two together |
-| `src/optim.py` | the parameter groups and the learning-rate schedule |
-| `src/evaluate.py` | predictions for a set of photographs, and the RMSE |
-| `src/prepare.py` | resizes every photograph once to 1024 px on the long side |
-| `src/train.py` | one training run, on three folds or on all of them: puts the pieces above together |
-| `src/predict.py` | one or more checkpoints in, a submission out |
-| `src/tracking.py` | the Weights & Biases logging of `train.py` |
-| `scripts/sanity.py` | the checks before training (lab 4) |
-| `scripts/check_submission.py` | checks a submission file before you upload it |
-| `scripts/check_env.py` | checks the container, as in lab 3 |
-| `EXPERIMENTS.md` | the template of your experiment log |
-| `Dockerfile`, `docker-compose*.yml`, `requirements.txt` | lab 3's environment, unchanged |
+| `configs/` | one config per network of the experiment log; `reference.yaml` is the course's reference |
+| `src/config.py` | reads a config; the seed, the device, mixed precision |
+| `src/data.py` | the tables, the folds, the letterbox, the augmentation (flips, turns, tone, softening): everything that touches pixels |
+| `src/prepare.py` | resizes every photograph once to 1024 px on the long side, and measures it |
+| `src/features.py` | 31 measurements of each original photograph (sharpness, contrast, size, ...): step 3 and the train-vs-test classifier |
+| `src/page.py`, `src/pages.py` | finds the page with Segment Anything and writes it flattened |
+| `src/model.py` | the networks (timm backbones with a regression head), and loading a checkpoint |
+| `src/loss.py` | the loss, and how the output becomes a prediction |
+| `src/optim.py` | parameter groups, layer-wise learning-rate decay (step 21), the pull towards the pretrained weights (step 22), the schedule |
+| `src/train.py` | one training run, on three folds or on all photographs |
+| `src/evaluate.py` | predictions for a set of photographs (with the flips and turns), and the RMSE |
+| `src/predict.py` | checkpoints in, a submission out; a checkpoint given n times counts n times |
+| `src/testlike.py` | how much each training photograph looks like the test ones (step 23) |
+| `src/pretrain.py` | pretraining on the photographs without labels (steps 7, 9, 13, 14) |
+| `src/targets.py` | the second training targets of step 8 |
+| `src/wise.py` | a checkpoint blended with its pretrained weights (step 20) |
+| `src/tracking.py` | the Weights & Biases logging |
+| `scripts/final.sh` | the two selected submissions from the checkpoints |
+| `scripts/train_final.sh` | trains those checkpoints again |
+| `scripts/oof.py` | the out-of-fold RMSE of a model or a weighted average |
+| `scripts/sanity.py`, `check_submission.py`, `check_env.py` | the checks before training, of a submission, of the container |
+| `EXPERIMENTS.md` | the experiment log |
+| `Dockerfile`, `docker-compose*.yml`, `requirements.txt` | the environment of lab 3 |
 
-The choices, and the lab each one comes from:
+## External resources
 
-* **Validation by `group_strict`** (lab 3). A random split would put
-  photographs of the same page on both sides and flatter the score by a fifth.
-* **Grey pages at 768 px through a 7 × 7 stride-4 stem** (lab 4). The label is
-  mostly about fine blur; at 256 px it is gone. The stem reads every pixel
-  and hands a 192 px map to the rest of the network. The resize uses area
-  averaging for the same reason.
-* **Conv-BatchNorm-ReLU blocks, average and maximum pooling side by side**
-  (lab 4). The average says how sharp the page is overall, the maximum how
-  bad its worst region is.
-* **He initialisation, the output bias at the training mean** (lecture 4,
-  lab 4). The network returns a logit; the sigmoid is applied in the loss and
-  in `predict`.
-* **AdamW with weight decay on the weights only, warm-up then cosine, gradient
-  clipping, 12 epochs, the last epoch kept** (lecture 5, lab 4). The number of
-  epochs is fixed in advance, so the `all` run needs no validation set and a
-  fold run measures exactly what the `all` run does.
-* **Mirror and shift only** (lab 4). Brightness and blur are what the label
-  measures; augmenting them trains the network on wrong labels.
-* **MSE loss**, because the metric is RMSE.
+Beyond what the course provided (the training set, the test photographs, the
+reference solution):
 
-## Where to go from here
+* **DINOv3 ViT-B/16 and ViT-L/16** pretrained weights (Meta AI), through timm:
+  https://huggingface.co/timm/vit_base_patch16_dinov3.lvd1689m,
+  https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m
+* **ConvNeXt-T, ImageNet-22k then 1k** pretrained weights, through timm:
+  https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k
+* **Segment Anything ViT-B** (Meta AI) to find the page:
+  code https://github.com/facebookresearch/segment-anything (the
+  `segment-anything` package), weights `sam_vit_b_01ec64.pth` from
+  https://huggingface.co/ybelkada/segment-anything
+* The libraries of `requirements.txt` (timm, PyTorch, OpenCV, scikit-learn, ...).
 
-The reference is where lab 4 ended. None of the techniques that came after it
-in the lectures and the labs is in it, and much of that matters on this data. Which parts,
-and how much, is what your experiments are for. Code from your lab
-repositories may be brought over, as long as it ends up as part of your
-solution.
-
-Two habits make the difference between four steps and four guesses:
-
-* **One change at a time, four folds each.** A change that does not lower the
-  out-of-fold RMSE does not help, however reasonable it sounds. Small
-  differences on a single fold are noise.
-* **Look at the errors.** The `*_val.csv` files have `family`. Where is the
-  model worst, and why?
-
-## The experiment log
-
-The signature asks for at least four changes, each of which lowered the
-out-of-fold RMSE compared with the step before it. Record them in
-`EXPERIMENTS.md` at the root of this repository, as you go, not on the
-deadline. Changes that did not help belong in it too; they just do not count
-towards the four.
-
-## What you hand in
-
-The full rules are in `practices/README.md`, section 5. In short, four things:
-
-1. **Kaggle predictions**, uploaded to the competition, with your final
-   submission selected on *My Submissions*.
-2. **A git repository whose `main` branch is your solution and nothing else**,
-   runnable by someone else from its README:
-   * the code that produced the selected submission, and the commands that
-     run it;
-   * the config of every step in your experiment log, so that each number in
-     it can be reproduced;
-   * `EXPERIMENTS.md` (item 4) and a README.
-
-   Not on `main`: lab code, notebooks of abandoned ideas, copies of other
-   pipelines, anything the submission does not use. Keep those on another
-   branch or in another repository. A commit history that shows the work is
-   welcome on `main`; dead code in its final state is not.
-3. **The trained checkpoint behind your selected submission**: committed if it
-   is small enough, otherwise a download link in the README with the file's
-   size and SHA-256 checksum.
-4. **The experiment log**, `EXPERIMENTS.md`: one table, from the reference to
-   your selected submission.
-
-## Without a GPU of your own
-
-**Kaggle Notebooks** give a free weekly GPU quota (*Settings → Accelerator →
-GPU*; your phone number has to be verified). Kaggle sets the number of hours
-itself: it is 30 a week as this is written, shown under the accelerator in
-*Session options*. In a new notebook, add the competition and
-the training dataset as inputs (*Add Input*), switch *Internet* on (for
-`git clone`, W&B and any pretrained weights), add your W&B key as a Kaggle
-*Secret* named `WANDB_API_KEY`, then:
-
-```python
-import os
-from kaggle_secrets import UserSecretsClient
-os.environ["WANDB_API_KEY"] = UserSecretsClient().get_secret("WANDB_API_KEY")   # or WANDB_MODE=disabled
-os.environ["PYTHONPATH"] = "."          # what the Docker image sets: scripts/sanity.py imports src
-!git clone https://<token>@github.com/<you>/snap-or-retake.git repo
-%cd repo
-!ln -s /kaggle/input/<training-dataset>/train data/raw/train
-!cp /kaggle/input/<training-dataset>/train.csv data/raw/
-!ln -s /kaggle/input/<competition>/test data/raw/test
-!cp /kaggle/input/<competition>/sample_submission.csv data/raw/
-!python -m src.prepare && python -m src.train --fold all
-!python -m src.predict models/reference/smallcnn_768_foldall_seed42.pt
-```
-
-Look up the two `/kaggle/input/...` folder names in the notebook's input panel.
-A private repository needs a GitHub token with read access in the URL (add it
-as a Kaggle *Secret*, never in the notebook's text). Download the checkpoint
-and the submission from the *Output* panel and commit the config you trained
-with; the checkpoint goes where [What you hand in](#what-you-hand-in) says.
-**Colab** works the same way with the data copied to a private Google Drive.
-Either way the photographs stay private: never a public notebook, never a
-public link.
+No extra data. The ideas taken from papers are implemented here: SimMIM-style
+masked pretraining (Xie et al., 2022), WiSE-FT (Wortsman et al., 2022) and
+L2-SP (Li et al., 2018).
