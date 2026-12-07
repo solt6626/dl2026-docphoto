@@ -148,6 +148,7 @@ def main() -> None:
                     size=d["image_size"], augment=t.get("augment", True) if augment else False,
                     max_shift=t["max_shift"], colour=d.get("colour", False),
                     tone=t.get("tone", 0.0) if augment else 0.0, soften=t.get("soften", 0.0) if augment else 0.0,
+                    tiles=d.get("tiles", 0), overview=d.get("overview", False),
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
         if augment and t.get("pseudo"):
             # train.pseudo: every test photograph joins the training photographs, labelled with an earlier

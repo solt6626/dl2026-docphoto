@@ -137,8 +137,10 @@ class Photos(Dataset):
 
     def __init__(self, paths, targets=None, size=768, augment: bool | str = False,
                  max_shift: int = 16, extra=None, view: int = 0, colour: bool = False, tone: float = 0.0,
-                 soften: float = 0.0):
+                 soften: float = 0.0, tiles: int = 0, overview: bool = False):
         self.paths = list(paths)
+        self.tiles = tiles          # > 0: that many square tiles of `size` px at full resolution (`text_tiles`)
+        self.overview = overview    # with tiles: the whole page shrunk into one more square, the first
         self.tone = tone            # with augment: random contrast, gamma and brightness of this strength (`tone`)
         # with augment: a Gaussian blur of a random sigma up to `soften` (cache pixels) before the resize. The
         # test phones keep about half the fine detail of the training ones at the same rated quality (smoother
@@ -156,6 +158,8 @@ class Photos(Dataset):
         return len(self.paths)
 
     def __getitem__(self, i: int):
+        if self.tiles:
+            return self._tiles(i)
         sigma = np.random.uniform(0, self.soften) if self.augment and self.soften else 0.0
         x = letterbox(self.paths[i], self.size, self.colour, sigma)
         H, W = self.hw
@@ -177,6 +181,93 @@ class Photos(Dataset):
         x = torch.from_numpy(np.ascontiguousarray(x)).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         return x, torch.from_numpy(self.extra[i]), y
+
+    def _tiles(self, i: int):
+        """(tiles, 1, size, size): the page's most inked squares, cut without any resizing.
+
+        The page comes from a cache that keeps its resolution in the photograph
+        (`cache_size: 2048`), so a tile shows the strokes, the noise and the
+        JPEG blocks exactly as the OCR engine met them. Training draws the tiles
+        at random among the inked ones and turns or mirrors each on its own;
+        prediction takes the most inked ones, every tile in view `view`. With
+        `soften` (training only) the whole page is first blurred by a random sigma
+        up to it, as for the shrunk page in `__getitem__`.
+
+        With `overview` the whole page, shrunk to fit one square, comes first:
+        the tiles show how sharp the text is, but not that a hand, a fold or
+        the photo's edge hides half of it, which the OCR also paid for.
+        """
+        x = cv2.imread(str(self.paths[i]), cv2.IMREAD_GRAYSCALE)
+        t = self.hw[0]
+        if x.shape[0] < t or x.shape[1] < t:
+            x = np.pad(x, ((0, max(0, t - x.shape[0])), (0, max(0, t - x.shape[1]))), constant_values=GREY)
+        if self.augment and self.soften:      # a random blur of the whole page (train.soften, cache px)
+            x = cv2.GaussianBlur(x, (0, 0), np.random.uniform(0, self.soften))
+        if self.augment and self.tone:
+            x = tone(x, self.tone)
+        crops = []
+        if self.overview:
+            h, w = x.shape
+            s = t / max(h, w)
+            small = cv2.resize(x, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+            g = np.full((t, t), GREY, np.uint8)
+            top, left = (t - small.shape[0]) // 2, (t - small.shape[1]) // 2
+            g[top:top + small.shape[0], left:left + small.shape[1]] = small
+            if self.augment:
+                g = view(g, np.random.randint(8))
+            elif self.view:
+                g = view(g, self.view)
+            crops.append(np.ascontiguousarray(g))
+        for r, c in text_tiles(x, self.tiles, t, random=bool(self.augment)):
+            p = x[r:r + t, c:c + t]
+            if self.augment:
+                p = view(p, np.random.randint(8))
+            elif self.view:
+                p = view(p, self.view)
+            crops.append(np.ascontiguousarray(p))
+        x = torch.from_numpy(np.stack(crops)[:, None]).float().div_(255)
+        y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
+        return x, torch.from_numpy(self.extra[i]), y
+
+
+def text_tiles(x: np.ndarray, n: int, t: int, random: bool = False) -> list[tuple[int, int]]:
+    """Top-left corners (row, column) of `n` squares of `t` px over the most ink, overlapping by a quarter at most.
+
+    Ink is found on a copy shrunk 4 times (area averaging), where pixel noise
+    has averaged out and lines of text are still darker than the paper around
+    them: the paper is that copy with the text closed away (a 5 px maximum,
+    then a 9 px mean). Squares are scored on a grid of a quarter tile and taken
+    greedily, best first. With `random`, the grid starts at a random offset and
+    every score is scaled by a random factor (about x/÷1.6), so training sees
+    other inked squares each time. A page with too few gets its tiles repeated.
+    """
+    f = 4
+    h, w = x.shape
+    small = cv2.resize(x, (w // f, h // f), interpolation=cv2.INTER_AREA)
+    paper = cv2.blur(cv2.dilate(small, np.ones((5, 5), np.uint8)), (9, 9))
+    dark = cv2.subtract(paper, small)
+    ink = (dark > max(12.0, 0.5 * float(np.percentile(dark, 99.5)))).astype(np.float32)
+    ii = cv2.integral(ink)
+    ts, step = t // f, t // (4 * f)
+    hs, ws = small.shape
+
+    def starts(length):
+        s = list(range(np.random.randint(step) if random else 0, length - ts + 1, step))
+        return s if s and s[-1] == length - ts else s + [max(0, length - ts)]
+
+    R, C = np.meshgrid(starts(hs), starts(ws), indexing="ij")
+    R, C = R.ravel(), C.ravel()
+    score = ii[R + ts, C + ts] - ii[R, C + ts] - ii[R + ts, C] + ii[R, C]
+    if random:
+        score = score * np.exp(np.random.normal(0, 0.5, len(score)))
+    chosen: list[tuple[int, int]] = []
+    for j in np.argsort(-score, kind="stable"):
+        r, c = min(int(R[j]) * f, h - t), min(int(C[j]) * f, w - t)
+        if all(max(0, t - abs(r - a)) * max(0, t - abs(c - b)) <= t * t // 4 for a, b in chosen):
+            chosen.append((r, c))
+            if len(chosen) == n:
+                break
+    return [chosen[k % len(chosen)] for k in range(n)]
 
 
 def tone(x: np.ndarray, strength: float) -> np.ndarray:
