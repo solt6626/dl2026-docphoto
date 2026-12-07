@@ -220,6 +220,7 @@ input size from the file alone.
 | `scripts/final.sh` | the two selected submissions from the checkpoints |
 | `scripts/train_final.sh` | trains those checkpoints again |
 | `scripts/oof.py` | the out-of-fold RMSE of a model or a weighted average |
+| `scripts/pagetype_features.py`, `scripts/pagetype.py` | the average's weights chosen per page type (step 27) |
 | `scripts/sanity.py`, `check_submission.py`, `check_env.py` | the checks before training, of a submission, of the container |
 | `EXPERIMENTS.md` | the experiment log |
 | `Dockerfile`, `docker-compose*.yml`, `requirements.txt` | the environment of lab 3 |
