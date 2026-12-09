@@ -1,0 +1,41 @@
+# configs/vit_b_dinov3_page_ink_aug_soft_tone.yaml with the training photos drawn by shape as often as the test set
+# has them: 16:9 x2.86, ~2.1:1 x3.07, 4:3 x0.75 (data/work/reference/aspect_train.csv holds p = odds / (1 + odds)
+# with these odds per photo, src/testlike.py turns it back into the weights; long side / short side: 4:3 below 1.4, 16:9 below 1.9).
+#   python -m src.train --fold 0 --config configs/vit_b_dinov3_page_ink_aug_soft_tone_asp.yaml --out models/vit_b_dinov3_page_ink_aug_soft_tone_asp
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/page_ink       # the flattened pages written by python -m src.pages
+  page_ink: 0.5                  # how the page is chosen among SAM's masks (src/page.py)
+  cache_size: 1024
+  image_size: [896, 640]         # height, width: portrait, close to A4 (297 / 210)
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_dinov3.lvd1689m              # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  test_like: {file: data/work/reference/aspect_train.csv, power: 1.0, cap: 10.0}     # src/testlike.py
+  soften: 0.7                    # src/data.py Photos
+  tone: 0.3                      # contrast and gamma times exp(+-0.3), brightness +-0.075 (src/data.py tone)
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+  augment: dihedral              # dihedral: every flip and quarter turn that keeps the canvas's shape (src/data.py)
+  tta: true                      # predict as the mean over those views
+
+wandb:
+  project: snap-or-retake
