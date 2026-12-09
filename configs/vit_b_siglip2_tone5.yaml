@@ -1,0 +1,37 @@
+# configs/vit_b_dinov3_tone5.yaml (whole photo, tone 0.5) on SigLIP2 ViT-B/16 512 instead of DINOv3, as
+# configs/vit_b_siglip2_page_ink_aug_soft_tone.yaml does for the page: another pretraining for the whole photo.
+#   python -m src.train --fold 0 --config configs/vit_b_siglip2_tone5.yaml --out models/vit_b_siglip2_tone5
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: 768
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_siglip_512.v2_webli          # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+  kwargs:
+    dynamic_img_size: true       # its position table (made for 512 x 512) is stretched to 768 x 768
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+  tone: 0.5                      # contrast and gamma times exp(+-0.5), brightness +-0.125 (src/data.py tone)
+
+wandb:
+  project: snap-or-retake
