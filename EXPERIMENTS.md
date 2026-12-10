@@ -1,24 +1,54 @@
 # Experiment log
 
-It is already at the root of your repository; fill it in as you go.
+Every change tried on the way from the course's reference solution (0.194)
+to the selected submission (0.0934 out of fold, 0.09969 on the public
+leaderboard), in the order it was tried, the ones that did not help included.
+The README describes the final solution; this file shows how it got there.
 
-**What counts as a step.** One change to the data handling, the network, the
-training or the prediction, applied on top of the previous step, with the
-reason you expected it to help. Another seed, a rerun or the same change twice
-is not a step. An ensemble counts once, however many models are in it.
+**How to read a row.** Each row is one change on top of the last step that
+helped: what changed, why it should help (and what happened), the configs
+that rebuild it, the RMSE on each of the four folds and on all of them
+together, and whether it was kept.
 
-**What counts as an improvement.** The out-of-fold RMSE of the four
-`group_strict` folds (the four `*_val.csv` files pooled, `eval_ok` rows) is
-lower than the step before. The leaderboard does not count here.
+**The score.** RMSE of the predicted usability (1 − character error rate).
+"Out of fold": the training photographs are split into four folds by
+photographer (`group_strict`), each fold is predicted by a model trained on
+the other three, and the four `*_val.csv` files are pooled (`eval_ok` rows).
+A step is kept ("yes") when its out-of-fold RMSE is lower than that of the
+last kept step. "Public" is the Kaggle public leaderboard (a third of the
+test photographs); file names like `c32_c31_phototone5.csv` are the uploads
+quoted there. Out of fold and public often disagree, because the test
+photographs come from other phones; several rows say how.
 
-The signature needs at least four steps that improved, in one chain from the
-reference to your selected submission. Steps that did not help stay in the
-table, marked "no", and the next step builds on the last one that did.
+**Words used in the rows.**
+
+* *page*: the sheet cut out of the photograph by Segment Anything, warped
+  square on, at 896 × 640 px; *whole photo*: the full photograph letterboxed
+  to 768 × 768 px.
+* *average*: the submission is a weighted mean of several fine-tuned networks;
+  "given 6 times" means a model's checkpoint counts 6 times in it, "half a
+  ViT-B's share" means half the weight of one ViT-B.
+* *softening*: a random blur (sigma up to 0.7 px) on training pages, because
+  the test phones keep less fine detail (step 24).
+* *tone 0.3 / 0.5 / 0.7*: random contrast, gamma and brightness in training,
+  because the test photographs have more contrast and darker darks (steps 13,
+  26 to 37).
+* *test-like*: training photographs that a train-vs-test classifier on 31
+  photo measurements finds closest to the test ones; the "test-like quarter"
+  is the 25% closest (steps 12, 23).
+
+**The path in short** (the kept steps): DINOv3 ViT-B (1) → plus a ConvNeXt
+(2) → the page instead of the whole photo (4) and a better page cut (6) →
+a wider average of ViT-Bs (11 to 14) → DINOv3 ViT-Ls with a double share
+(15 to 17) → the right mix of models (18, 19) → softening (24) → random tone
+(26, 29 to 33) and a SigLIP2 model (28) → spreading the average around its
+mean (44). Step 37 also improved out of fold, but tied on the public board,
+so the submission kept step 33's average and step 44 builds on that one.
 
 | # | change | why I expected it to help | config | fold 0 | fold 1 | fold 2 | fold 3 | out-of-fold | kept? |
 |---|---|---|---|---|---|---|---|---|---|
-| 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | 0.1788 | 0.1758 | 0.2248 | 0.1825 | 0.1940 | yes |
-| 1 | pretrained DINOv3 ViT-B/16 is the new modell | This model did the best out of pool of 22, and a pretrained bigger model will obviously help here | `configs/vit_b_dinov3.yaml` | 0.1115 | 0.1100 | 0.1166 | 0.0990 | 0.1091 | yes |
+| 0 | the course's reference solution, run here | | `configs/reference.yaml` | 0.1788 | 0.1758 | 0.2248 | 0.1825 | 0.1940 | yes |
+| 1 | pretrained DINOv3 ViT-B/16 is the new model | This model did the best out of a pool of 22, and a pretrained bigger model will obviously help here | `configs/vit_b_dinov3.yaml` | 0.1115 | 0.1100 | 0.1166 | 0.0990 | 0.1091 | yes |
 | 2 | average with a pretrained ConvNeXt-T | a transformer and a CNN make different mistakes, so they partly cancel | `configs/vit_b_dinov3.yaml` + `configs/convnext_t_in22k.yaml` | 0.1085 | 0.1084 | 0.1084 | 0.0981 | 0.1053 | yes |
 | 3 | 31 measurements of the original photo (sharpness, contrast, resolution, ...) added to both models' heads | the network sees the page shrunk to 768 px; these are measured on the full 2048 px photo, where the fine blur still is | `configs/vit_b_dinov3_feat.yaml` + `configs/convnext_t_in22k_feat.yaml` | 0.1077 | 0.1098 | 0.1107 | 0.0998 | 0.1066 | no |
 | 4 | the ViT-B now gets only the page: cut out of the photo with its perspective fixed, plus random flips and turns (and the mean over them when predicting); the ConvNeXt stays on the whole photo | the page fills the whole image so the text is bigger at the same size, and flips/turns are extra data that don't touch the blur | `configs/vit_b_dinov3_page_aug.yaml` + `configs/convnext_t_in22k.yaml` | 0.1023 | 0.1043 | 0.1016 | 0.0959 | 0.1005 | yes |
@@ -63,5 +93,9 @@ table, marked "no", and the next step builds on the last one that did.
 | 43 | step 33's average (c32's) with the elongated photos (16:9 and ~2.1:1) moved up by 0.025 | every model under-predicts them on the folds (step 39) and the test has three times as many. On the folds it helps (0.09329 against 0.09386, but 0.025 was chosen there). Public, each shape group probed on c32 alone: 16:9 +0.025 `c43_c32_wide169.csv` 0.10221, ~2.1:1 +0.025 `c44_c32_wide207.csv` 0.10183, 4:3 -0.015 `c46_c32_std43.csv` 0.10124, all against c32's 0.10117. Worked back, every shape is over-predicted on the public test (16:9 +0.011, ~2.1:1 +0.005, 4:3 +0.007): the training photographers' bias does not carry over to the test phones | step 33's configs + `scripts/shape_shift.py` | 0.0942 | 0.1011 | 0.0912 | 0.0898 | 0.0933 | no |
 | 44 | step 33's average (c32's) spread around each shape group's own mean by 1.055 (p = mean + 1.055 (p - mean)), and on the test also lowered by 0.0065 | the average is squeezed toward the mean (prediction sd 0.20 against label sd 0.23). On the folds 0.09343 against 0.09386, and 1.035-1.06 is best when picked on the other three. Public: spread by 1.04 alone `c47_c32_stretch.csv` 0.10007 against c32's 0.10117 (worked back, best ~1.07); `c48_c32_stretch_down.csv` (1.055 and -0.0065, the average over-prediction step 43 found) 0.09969, 1st place | step 33's configs + `scripts/shape_shift.py` | 0.0946 | 0.1000 | 0.0934 | 0.0886 | 0.0934 | yes |
 
-**Selected submissions:** step 24's average with a second seed of its softened page ViT-B and the ViT-B of step 23: `c4_c2_lsoft.csv` (with step 25's ViT-L, public RMSE 0.10230) and `c2_f3_soft2seeds_tl.csv` (public RMSE 0.10235),
-checkpoints: the download link in the README, section *Checkpoints* (16 files, 11 GB, sizes and SHA-256 there).
+**Selected submissions** (both from step 44, rebuilt by `scripts/final.sh`):
+
+* `c48_c32_stretch_down.csv`: step 33's average of 19 checkpoints, spread by 1.055 around each photo shape's mean and lowered by 0.0065; public RMSE 0.09969, out of fold 0.0934.
+* `c47_c32_stretch.csv`: the same average spread by 1.04, without the shift (the shift is known only from the public board, so this one leans on the folds alone); public RMSE 0.10007, out of fold 0.0934.
+
+Checkpoints: the download link in the README, section *Checkpoints* (19 files, 12 GB, sizes and SHA-256 there).

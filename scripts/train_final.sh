@@ -12,12 +12,14 @@ fit() {   # fit <config name> <seed>
   python -m src.train --fold all --seed "$2" --config "configs/$1.yaml" --out "models/$1"
 }
 
-fit vit_b_dinov3 42;                     fit vit_b_dinov3 43
-fit vit_b_dinov3_page_ink_aug_soft 42;   fit vit_b_dinov3_page_ink_aug_soft 43
+fit vit_b_dinov3_tone5 42;                    fit vit_b_dinov3_tone5 43
+fit vit_b_dinov3_page_ink_aug_soft 42;        fit vit_b_dinov3_page_ink_aug_soft 43
 fit vit_b_dinov3_page_ink_aug_tl 42
-fit vit_l_dinov3_page_ink_aug_soft 42;   fit vit_l_dinov3_page_ink_aug_soft 43
-fit vit_l_dinov3_page_ink_aug 42;        fit vit_l_dinov3_page_ink_aug 43;   fit vit_l_dinov3_page_ink_aug 44
-fit vit_l_dinov3_aug 42;                 fit vit_l_dinov3_aug 43;            fit vit_l_dinov3_aug 44
+fit vit_l_dinov3_page_ink_aug_soft 42;        fit vit_l_dinov3_page_ink_aug_soft 43
+fit vit_l_dinov3_aug_tone 42;                 fit vit_l_dinov3_aug_tone 43;   fit vit_l_dinov3_aug_tone 44
 fit convnext_t_in22k_page_aug 42
 fit convnext_t_in22k_page 42
 fit convnext_t_in22k_aug 42
+fit vit_b_dinov3_page_ink_aug_soft_tone 42;   fit vit_b_dinov3_page_ink_aug_soft_tone 43
+fit vit_l_dinov3_page_ink_aug_soft_tone 42;   fit vit_l_dinov3_page_ink_aug_soft_tone 43
+fit vit_b_siglip2_page_ink_aug_soft_tone 42;  fit vit_b_siglip2_page_ink_aug_soft_tone 43

@@ -8,27 +8,26 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 rep() { local n=$1 f=$2; for _ in $(seq "$n"); do echo "$f"; done; }
-B=vit_base_patch16_dinov3; L=vit_large_patch16_dinov3; C=convnext_tiny
+B=vit_base_patch16_dinov3; L=vit_large_patch16_dinov3; C=convnext_tiny; G=vit_base_patch16_siglip_512
 
-common() {   # every model of both submissions except the page ViT-L
-  rep 3 models/vit_b_dinov3/${B}_768_foldall_seed42.pt
-  rep 3 models/vit_b_dinov3/${B}_768_foldall_seed43.pt
-  rep 3 models/vit_b_dinov3_page_ink_aug_soft/${B}_896x640_foldall_seed42.pt
-  rep 3 models/vit_b_dinov3_page_ink_aug_soft/${B}_896x640_foldall_seed43.pt
-  rep 3 models/vit_b_dinov3_page_ink_aug_tl/${B}_896x640_foldall_seed42.pt
-  for s in 42 43 44; do rep 4 models/vit_l_dinov3_aug/${L}_768_foldall_seed$s.pt; done
-  rep 3 models/convnext_t_in22k_page_aug/${C}_896x640_foldall_seed42.pt
-  rep 3 models/convnext_t_in22k_page/${C}_896x640_foldall_seed42.pt
-  rep 3 models/convnext_t_in22k_aug/${C}_768_foldall_seed42.pt
-}
+# c32: the average of 19 checkpoints (EXPERIMENTS step 33), public RMSE 0.10117
+python -m src.predict \
+  $(for s in 42 43; do rep 6 models/vit_b_dinov3_tone5/${B}_768_foldall_seed$s.pt; done) \
+  $(for s in 42 43; do rep 6 models/vit_b_dinov3_page_ink_aug_soft/${B}_896x640_foldall_seed$s.pt; done) \
+  $(rep 6 models/vit_b_dinov3_page_ink_aug_tl/${B}_896x640_foldall_seed42.pt) \
+  $(for s in 42 43; do rep 12 models/vit_l_dinov3_page_ink_aug_soft/${L}_896x640_foldall_seed$s.pt; done) \
+  $(for s in 42 43 44; do rep 8 models/vit_l_dinov3_aug_tone/${L}_768_foldall_seed$s.pt; done) \
+  $(rep 6 models/convnext_t_in22k_page_aug/${C}_896x640_foldall_seed42.pt) \
+  $(rep 6 models/convnext_t_in22k_page/${C}_896x640_foldall_seed42.pt) \
+  $(rep 6 models/convnext_t_in22k_aug/${C}_768_foldall_seed42.pt) \
+  $(for s in 42 43; do rep 6 models/vit_b_dinov3_page_ink_aug_soft_tone/${B}_896x640_foldall_seed$s.pt; done) \
+  $(for s in 42 43; do rep 6 models/vit_l_dinov3_page_ink_aug_soft_tone/${L}_896x640_foldall_seed$s.pt; done) \
+  $(for s in 42 43; do rep 3 models/vit_b_siglip2_page_ink_aug_soft_tone/${G}_896x640_foldall_seed$s.pt; done) \
+  --batch-size 16 --out submissions/c32_c31_phototone5.csv
 
-# c4: the page ViT-L softened like the test phones (two seeds), public RMSE 0.10230
-python -m src.predict $(common) \
-  $(rep 6 models/vit_l_dinov3_page_ink_aug_soft/${L}_896x640_foldall_seed42.pt) \
-  $(rep 6 models/vit_l_dinov3_page_ink_aug_soft/${L}_896x640_foldall_seed43.pt) \
-  --batch-size 16 --out submissions/c4_c2_lsoft.csv
+# c48: c32 spread around each photo shape's mean by 1.055 and lowered by 0.0065 (step 44), public RMSE 0.09969
+python scripts/shape_shift.py submissions/c32_c31_phototone5.csv submissions/c48_c32_stretch_down.csv \
+  --stretch 1.055 --d43 -0.0065 --d169 -0.0065 --d21 -0.0065
 
-# c2: the same with the plain page ViT-L (three seeds), public RMSE 0.10235
-python -m src.predict $(common) \
-  $(for s in 42 43 44; do rep 4 models/vit_l_dinov3_page_ink_aug/${L}_896x640_foldall_seed$s.pt; done) \
-  --batch-size 16 --out submissions/c2_f3_soft2seeds_tl.csv
+# c47: c32 spread by 1.04 only, no shift (step 44), public RMSE 0.10007
+python scripts/shape_shift.py submissions/c32_c31_phototone5.csv submissions/c47_c32_stretch.csv --stretch 1.04

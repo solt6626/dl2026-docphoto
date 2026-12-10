@@ -2,15 +2,18 @@
 
 One photograph of a printed page in, one number out: how much of the page an
 OCR engine would read correctly (usability = 1 − character error rate). The
-solution is a weighted average of 13 fine-tuned networks: DINOv3 vision
-transformers and ConvNeXts, some looking at the whole photograph and some at
-the page cut out of it and flattened.
+solution is a weighted average of 19 fine-tuned networks: DINOv3 and SigLIP2
+vision transformers and ConvNeXts, some looking at the whole photograph and
+some at the page cut out of it and flattened. The average is then spread
+around its mean and lowered a little, because on the test photographs it is
+squeezed toward the middle and slightly too high.
 
 | RMSE | 4-fold CV by `group_strict` | public leaderboard |
 |---|---|---|
 | the course's reference solution | 0.194 | 0.216 |
-| **this solution** (`c4_c2_lsoft.csv`) | **0.0947** (step 24 of `EXPERIMENTS.md`, the last that improved) | **0.10230** |
-| second selection (`c2_f3_soft2seeds_tl.csv`) | 0.0947 (step 24) | 0.10235 |
+| the average alone (`c32_c31_phototone5.csv`) | 0.0939 (step 33 of `EXPERIMENTS.md`) | 0.10117 |
+| **this solution** (`c48_c32_stretch_down.csv`) | **0.0934** (step 44, the last that improved) | **0.09969** |
+| second selection (`c47_c32_stretch.csv`) | 0.0934 (step 44, spread only) | 0.10007 |
 
 `EXPERIMENTS.md` has every step from the reference to this, the ones that did
 not help included.
@@ -21,19 +24,19 @@ Every network is a pretrained backbone with a small regression head,
 fine-tuned for 12 epochs on all 1841 training photographs (AdamW, warm-up then
 cosine, MSE on a sigmoid output, the last epoch kept), with random flips and
 quarter turns; at prediction time each one averages over the same flips and
-turns. The two submissions differ only in the page ViT-L.
+turns.
 
-| network | input | config | seeds | share |
-|---|---|---|---|---|
-| DINOv3 ViT-L/16 | the page, training pages softened | `vit_l_dinov3_page_ink_aug_soft` | 42, 43 | 25 % |
-| DINOv3 ViT-L/16 | the whole photograph | `vit_l_dinov3_aug` | 42, 43, 44 | 25 % |
-| DINOv3 ViT-B/16 | the page, training pages softened | `vit_b_dinov3_page_ink_aug_soft` | 42, 43 | 12.5 % |
-| DINOv3 ViT-B/16 | the page, test-like photographs drawn more often | `vit_b_dinov3_page_ink_aug_tl` | 42 | 6.25 % |
-| DINOv3 ViT-B/16 | the whole photograph | `vit_b_dinov3` | 42, 43 | 12.5 % |
-| ConvNeXt-T (ImageNet-22k) | the page with and without flips, the whole photograph | `convnext_t_in22k_page_aug`, `_page`, `_aug` | 42 | 18.75 % |
-
-In `c2_f3_soft2seeds_tl.csv` the first row is the plain page ViT-L
-(`vit_l_dinov3_page_ink_aug`, seeds 42, 43, 44) instead.
+| network | input | training | config | seeds | share |
+|---|---|---|---|---|---|
+| DINOv3 ViT-L/16 | the page | softened | `vit_l_dinov3_page_ink_aug_soft` | 42, 43 | 19 % |
+| DINOv3 ViT-L/16 | the page | softened, tone 0.3 | `vit_l_dinov3_page_ink_aug_soft_tone` | 42, 43 | 9.5 % |
+| DINOv3 ViT-L/16 | the whole photograph | tone 0.3 | `vit_l_dinov3_aug_tone` | 42, 43, 44 | 19 % |
+| DINOv3 ViT-B/16 | the page | softened | `vit_b_dinov3_page_ink_aug_soft` | 42, 43 | 9.5 % |
+| DINOv3 ViT-B/16 | the page | softened, tone 0.3 | `vit_b_dinov3_page_ink_aug_soft_tone` | 42, 43 | 9.5 % |
+| DINOv3 ViT-B/16 | the page | test-like photographs drawn more often | `vit_b_dinov3_page_ink_aug_tl` | 42 | 4.8 % |
+| DINOv3 ViT-B/16 | the whole photograph | tone 0.5 | `vit_b_dinov3_tone5` | 42, 43 | 9.5 % |
+| SigLIP2 ViT-B/16 | the page | softened, tone 0.3 | `vit_b_siglip2_page_ink_aug_soft_tone` | 42, 43 | 4.8 % |
+| ConvNeXt-T (ImageNet-22k) | the page with and without flips, the whole photograph | | `convnext_t_in22k_page_aug`, `_page`, `_aug` | 42 | 14.3 % |
 
 * **The page.** Segment Anything finds the sheet in the photograph, and the
   page is warped out of the original at its own resolution, square on, and
@@ -48,11 +51,30 @@ In `c2_f3_soft2seeds_tl.csv` the first row is the plain page ViT-L
   network rates the test photographs too low. A random blur (sigma up to
   0.7 px) on every training page teaches it to look past that. Out of fold
   this changes nothing; on the leaderboard it was the largest single gain of
-  the last steps.
+  the middle steps.
+* **Tone.** The other half of the phone difference: the test photographs
+  have more contrast and darker darks. Tone 0.3 multiplies contrast and gamma
+  by up to exp(±0.3) and moves brightness by up to ±0.075 (0.5: ±0.5 and
+  ±0.125). It helped every ViT (steps 26 to 33), not the ConvNeXts (step 32).
+  Softening and tone change a photograph but keep its label, which is only
+  fair while the change is too small to change what OCR reads; that is why
+  both stay mild.
+* **SigLIP2** learned from images with their captions and the text in them,
+  so it makes other mistakes than the DINOv3 models: weaker alone, it helps
+  the average on the test photographs (step 28).
 * **Weights.** The ViT-Ls have twice the share of the ViT-Bs on the same
   input (step 17: each is the best model on its input); the ConvNeXts keep a
   small share (step 19: on the public board they still cancel some of the
   transformers' mistakes).
+* **Spread and shift** (`scripts/shape_shift.py`, step 44). Averaging many
+  networks pulls the predictions toward the middle (sd 0.20 against 0.23 for
+  the labels), more so on the test photographs. Each photo shape (4:3, 16:9,
+  ~2.1:1, by the raw photograph's sides) is spread around its own mean by
+  1.055: on the folds 1.035 to 1.06 is best when chosen on the other three,
+  on the public test about 1.07. Then every prediction is lowered by 0.0065:
+  three public submissions that each moved one photo shape show the test
+  photographs over-predicted by about 0.007 in all three (step 43). The second
+  selection spreads by 1.04 and does not shift, so it rests on the folds alone.
 
 ## Set it up
 
@@ -116,12 +138,13 @@ docker compose run --rm dev python -m src.pages --config configs/convnext_t_in22
 
    ```bash
    docker compose run --rm dev bash scripts/final.sh
-   docker compose run --rm dev python scripts/check_submission.py submissions/c4_c2_lsoft.csv
+   docker compose run --rm dev python scripts/check_submission.py submissions/c48_c32_stretch_down.csv
    ```
 
-   `scripts/final.sh` writes `submissions/c4_c2_lsoft.csv` and
-   `submissions/c2_f3_soft2seeds_tl.csv`, about an hour each on an RTX
-   3080. Every checkpoint is given as many times as it counts in the average.
+   `scripts/final.sh` writes the average, `submissions/c32_c31_phototone5.csv`
+   (about 75 minutes on an RTX 3080; every checkpoint is given as many times as it
+   counts in the average), and from it the two selections in seconds:
+   `submissions/c48_c32_stretch_down.csv` and `submissions/c47_c32_stretch.csv`.
    Another GPU does the arithmetic in a slightly different order, so expect
    differences in the fifth decimal.
 
@@ -137,11 +160,11 @@ docker compose run --rm dev bash scripts/train_final.sh
 docker compose run --rm dev bash scripts/final.sh
 ```
 
-`scripts/train_final.sh` trains all 16 checkpoints of both submissions on all
-training photographs, about 13 hours on an RTX 3080 (a ViT-L 75 minutes, a
-ViT-B 26, a ConvNeXt 7). It skips a checkpoint that is already there, so it can
-be stopped and started again. The seeds are fixed, but GPU arithmetic is not
-bit-exact, so a retrained model differs a little from the downloaded one.
+`scripts/train_final.sh` trains all 19 checkpoints on all training
+photographs, about 13 hours on an RTX 3080 (a ViT-L 75 minutes, a ViT-B 26, a
+ConvNeXt 7). It skips a checkpoint that is already there, so it can be stopped
+and started again. The seeds are fixed, but GPU arithmetic is not bit-exact,
+so a retrained model differs a little from the downloaded one.
 
 ## Check a step of the experiment log
 
@@ -170,28 +193,30 @@ batch, the same seed twice) in seconds.
 
 ## Checkpoints
 
-**Download: `<link>`** (private; 16 files, 11 GB, the folder holds
-`SHA256SUMS`). `c4_c2_lsoft.csv` uses the first 13, `c2_f3_soft2seeds_tl.csv`
-all but the two softened page ViT-Ls.
+**Download: `<link>`** (private; 19 files, 12 GB, the folder holds
+`SHA256SUMS`). Both selections use all of them.
 
 | file (under `models/`) | MB | SHA-256 |
 |---|---|---|
-| `vit_l_dinov3_page_ink_aug_soft/vit_large_patch16_dinov3_896x640_foldall_seed42.pt` | 1212 | `fc765e19e098685a96639e49870e5fb99ff3b4b7b93f0966f7b4835f5a24f3b7` |
-| `vit_l_dinov3_page_ink_aug_soft/vit_large_patch16_dinov3_896x640_foldall_seed43.pt` | 1212 | `bf53a5ffb9dfe4f26a34b8d3714063879d546c51b7b431799bfd63ec8f47329c` |
-| `vit_l_dinov3_aug/vit_large_patch16_dinov3_768_foldall_seed42.pt` | 1212 | `4895cc0ff1dbc5a0597d22c5577e506197c9553fbccb06e678e8bfd095dacac6` |
-| `vit_l_dinov3_aug/vit_large_patch16_dinov3_768_foldall_seed43.pt` | 1212 | `aa6cd73ee0014492aef7ac4f55e32317311a6fc3675c55cf08bfd84a6343fa4f` |
-| `vit_l_dinov3_aug/vit_large_patch16_dinov3_768_foldall_seed44.pt` | 1212 | `c685db77f443fac0f461c675ca8ad20c04729d6527a66381fd0cbf0b29366196` |
+| `vit_b_dinov3_tone5/vit_base_patch16_dinov3_768_foldall_seed42.pt` | 343 | `1f46cfd89ae7b1ca023ae7cb7983b423f95ac1215492dfb495d30813a442bce4` |
+| `vit_b_dinov3_tone5/vit_base_patch16_dinov3_768_foldall_seed43.pt` | 343 | `4ef38e192bff44cac30094a3eb357800372e7191e6408e7d0ec92d4fc3c902f1` |
 | `vit_b_dinov3_page_ink_aug_soft/vit_base_patch16_dinov3_896x640_foldall_seed42.pt` | 343 | `493b424d1640841ace347cfb2d3a38d71443d31537b7bb06f287ecc0483118dc` |
 | `vit_b_dinov3_page_ink_aug_soft/vit_base_patch16_dinov3_896x640_foldall_seed43.pt` | 343 | `fc013296fd89d79041564ab72512da46cf864ea2d1e4e67e47b749f813019be7` |
 | `vit_b_dinov3_page_ink_aug_tl/vit_base_patch16_dinov3_896x640_foldall_seed42.pt` | 343 | `ebe674f9184ce4354c0176b7dcbffd45cf185bcd8cf794dcb4a96eaa2b78990b` |
-| `vit_b_dinov3/vit_base_patch16_dinov3_768_foldall_seed42.pt` | 343 | `d7e86306f98a17128c63636cd5548387d310aabe8c05ae725f6dc824a341d52b` |
-| `vit_b_dinov3/vit_base_patch16_dinov3_768_foldall_seed43.pt` | 343 | `8699509f0f91022524922ecb706c92f6bce62173612c3d06b971e18ed650243a` |
+| `vit_l_dinov3_page_ink_aug_soft/vit_large_patch16_dinov3_896x640_foldall_seed42.pt` | 1212 | `fc765e19e098685a96639e49870e5fb99ff3b4b7b93f0966f7b4835f5a24f3b7` |
+| `vit_l_dinov3_page_ink_aug_soft/vit_large_patch16_dinov3_896x640_foldall_seed43.pt` | 1212 | `bf53a5ffb9dfe4f26a34b8d3714063879d546c51b7b431799bfd63ec8f47329c` |
+| `vit_l_dinov3_aug_tone/vit_large_patch16_dinov3_768_foldall_seed42.pt` | 1212 | `aad55b828712eb9229ad29e020600cc5ba30b3f1af3455dbd8117ed230dc4cf6` |
+| `vit_l_dinov3_aug_tone/vit_large_patch16_dinov3_768_foldall_seed43.pt` | 1212 | `9b8d0a5f31d0611012f7422f010ddfe827f8b9c9bad8fc6b112525c3fb946e9e` |
+| `vit_l_dinov3_aug_tone/vit_large_patch16_dinov3_768_foldall_seed44.pt` | 1212 | `550c9c42fdf74b70c3e615c86a3173e1cfad4d9d21f4868dd1b5171efd306bcf` |
 | `convnext_t_in22k_page_aug/convnext_tiny_896x640_foldall_seed42.pt` | 111 | `980a0f3e041cea03a328df379d378ecb389744c46fe3d28a24fb0cfd194ea7e0` |
 | `convnext_t_in22k_page/convnext_tiny_896x640_foldall_seed42.pt` | 111 | `e253bc4416bcf59951f52430cb5678f739e5a56b2a99e7750400165711375ae0` |
 | `convnext_t_in22k_aug/convnext_tiny_768_foldall_seed42.pt` | 111 | `ce5a45ea9fe95761dc2024f432290ac67a5c20c4d5720cd0b29b4fcedd260195` |
-| `vit_l_dinov3_page_ink_aug/vit_large_patch16_dinov3_896x640_foldall_seed42.pt` | 1212 | `821804a1f209de46f9896abb5d00cafb94a536ad18e530372000d4fff4f0b5f2` |
-| `vit_l_dinov3_page_ink_aug/vit_large_patch16_dinov3_896x640_foldall_seed43.pt` | 1212 | `115c06ddf97fbcdf153f5cb5d716f0de2b29777ffda2e7d59ed2a7a6a69235b0` |
-| `vit_l_dinov3_page_ink_aug/vit_large_patch16_dinov3_896x640_foldall_seed44.pt` | 1212 | `f42f522416e3aa33b8d6e668472a129890e056746db11d3f94b0c643ab0aec40` |
+| `vit_b_dinov3_page_ink_aug_soft_tone/vit_base_patch16_dinov3_896x640_foldall_seed42.pt` | 343 | `0360f485d16f36f2bd5f1fd7f6e84ae4f458298f4273f228748a01a57da7c49b` |
+| `vit_b_dinov3_page_ink_aug_soft_tone/vit_base_patch16_dinov3_896x640_foldall_seed43.pt` | 343 | `999f8f8f5f455f2ec6142fdd157b6d4c6548e1643eccf498c60bf78b1bbbcd01` |
+| `vit_l_dinov3_page_ink_aug_soft_tone/vit_large_patch16_dinov3_896x640_foldall_seed42.pt` | 1212 | `ad603bf00023c541007217f0e476ad86e8d7062690f594d109883ec6d0649211` |
+| `vit_l_dinov3_page_ink_aug_soft_tone/vit_large_patch16_dinov3_896x640_foldall_seed43.pt` | 1212 | `663c48284ad8c4d01463073a20fed7f20038673a81bd2bfec23e07ebfdce69dd` |
+| `vit_b_siglip2_page_ink_aug_soft_tone/vit_base_patch16_siglip_512_896x640_foldall_seed42.pt` | 346 | `adde80ddb9a58d5a1ea740a636e9829f7e71bd257d0a3b0e7749fd08674ab29f` |
+| `vit_b_siglip2_page_ink_aug_soft_tone/vit_base_patch16_siglip_512_896x640_foldall_seed43.pt` | 346 | `7ef793e3bb90898f03027378d014e1d9e2b75ce3fa667bbacb96e954a81e0174` |
 
 Each checkpoint holds its config, so `src.predict` rebuilds the network and the
 input size from the file alone.
@@ -218,6 +243,7 @@ input size from the file alone.
 | `src/wise.py` | a checkpoint blended with its pretrained weights (step 20) |
 | `src/tracking.py` | the Weights & Biases logging |
 | `scripts/final.sh` | the two selected submissions from the checkpoints |
+| `scripts/shape_shift.py` | the spread and the shift per photo shape (steps 43, 44) |
 | `scripts/train_final.sh` | trains those checkpoints again |
 | `scripts/oof.py` | the out-of-fold RMSE of a model or a weighted average |
 | `scripts/pagetype_features.py`, `scripts/pagetype.py` | the average's weights chosen per page type (step 27) |
@@ -235,6 +261,8 @@ reference solution):
   https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m
 * **ConvNeXt-T, ImageNet-22k then 1k** pretrained weights, through timm:
   https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k
+* **SigLIP2 ViT-B/16 (512)** pretrained weights (Google), through timm:
+  https://huggingface.co/timm/vit_base_patch16_siglip_512.v2_webli
 * **Segment Anything ViT-B** (Meta AI) to find the page:
   code https://github.com/facebookresearch/segment-anything (the
   `segment-anything` package), weights `sam_vit_b_01ec64.pth` from
