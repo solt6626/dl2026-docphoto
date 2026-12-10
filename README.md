@@ -193,7 +193,7 @@ batch, the same seed twice) in seconds.
 
 ## Checkpoints
 
-**Download: `<link>`** (private; 19 files, 12 GB, the folder holds
+**Download: https://drive.google.com/drive/folders/1y-ZWqDjxRlMoD1XXZoGcPBWlbCwrHJKw** (private; 19 files, 12 GB, the folder holds
 `SHA256SUMS`). Both selections use all of them.
 
 | file (under `models/`) | MB | SHA-256 |

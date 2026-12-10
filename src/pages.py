@@ -1,6 +1,6 @@
 """Write the flattened pages: every photograph cropped to its page and seen square on (src/page.py).
 
-    python -m src.pages --config configs/vit_b_dinov3_page.yaml
+    python -m src.pages --config configs/vit_b_dinov3_page_ink_aug.yaml
 
 For each training and test photograph: Segment Anything finds the page on a
 1024 px copy, the corners are scaled to the original (up to 2048 px), the page

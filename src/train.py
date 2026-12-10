@@ -37,13 +37,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
-from torch.utils.data import ConcatDataset, DataLoader, WeightedRandomSampler
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import (TARGET, Photos, assign_folds, cache_path, size_name, test_table, train_table, views,
-                      worker_init)
+from src.data import TARGET, Photos, assign_folds, cache_path, size_name, train_table, views, worker_init
 from src.evaluate import predict, predict_views, rmse
 from src.features import load_features
 from src.loss import loss_fn
@@ -51,30 +49,6 @@ from src.model import build_model, feature_names
 from src.optim import lr_at, param_groups, pull_to_start
 from src.targets import aux_loss, aux_targets
 from src.testlike import test_like_weights
-
-
-class GradReverse(torch.autograd.Function):
-    """Identity going forward; going back, the gradient times -lam (Ganin and Lempitsky, 2015).
-
-    train.dann: the domain head learns to tell training pages from test pages,
-    and the reversed gradient trains the backbone to make that impossible, so
-    the usability head can only use what looks the same on both sets of phones.
-    """
-
-    @staticmethod
-    def forward(ctx, x, lam: float):
-        ctx.lam = lam
-        return x.view_as(x)
-
-    @staticmethod
-    def backward(ctx, g):
-        return -ctx.lam * g, None
-
-
-def forever(dl: DataLoader):
-    """The loader's batches over and over, reshuffled and re-augmented each pass (itertools.cycle would replay them)."""
-    while True:
-        yield from dl
 
 
 def pixel_stats(ds: Photos, n: int = 200) -> tuple[float, float]:
@@ -148,18 +122,7 @@ def main() -> None:
                     size=d["image_size"], augment=t.get("augment", True) if augment else False,
                     max_shift=t["max_shift"], colour=d.get("colour", False),
                     tone=t.get("tone", 0.0) if augment else 0.0, soften=t.get("soften", 0.0) if augment else 0.0,
-                    tiles=d.get("tiles", 0), overview=d.get("overview", False),
                     extra=load_features(cfg, "train", rows["image_id"], names) if names else None)
-        if augment and t.get("pseudo"):
-            # train.pseudo: every test photograph joins the training photographs, labelled with an earlier
-            # submission's prediction (`file`), not softened: they already come from the test phones
-            assert not (aux_w or names or t.get("test_like")), "train.pseudo goes with none of aux, features, test_like"
-            ids = test_table(cfg)["image_id"]
-            ps = pd.read_csv(t["pseudo"]["file"]).set_index("image_id")[TARGET].loc[ids].values
-            ds = ConcatDataset([ds, Photos([cache_path(cfg, "test", i) for i in ids], ps, size=d["image_size"],
-                                           augment=t.get("augment", True), max_shift=t["max_shift"],
-                                           colour=d.get("colour", False))])
-            print(f"  + {len(ids)} test photographs labelled by {t['pseudo']['file']}")
         g = torch.Generator().manual_seed(cfg["seed"])
         sampler = None
         if augment and t.get("test_like"):          # draw the test-like photographs more often
@@ -198,23 +161,6 @@ def main() -> None:
     # after every step (L2-SP, src/optim.py).
     opt = torch.optim.AdamW(param_groups(model, t["weight_decay"], t["lr"], t.get("head_lr_mult", 1.0),
                                          t.get("layer_decay")))
-    # train.dann {weight, hidden}: a domain head on the pooled features, fed each step one batch of training
-    # pages and one of (unlabelled) test pages through GradReverse. It is not part of the model: the
-    # checkpoint and prediction stay as they were.
-    dann = t.get("dann")
-    if dann:
-        assert not (aux_w or names or t.get("ema") or t.get("sp")), "train.dann goes with none of aux, features, ema, sp"
-        test_ds = Photos([cache_path(cfg, "test", i) for i in test_table(cfg)["image_id"]], size=d["image_size"],
-                         augment=t.get("augment", True), max_shift=t["max_shift"], colour=d.get("colour", False))
-        test_iter = forever(DataLoader(test_ds, batch_size=t["batch_size"], shuffle=True, drop_last=True,
-                                       num_workers=t["num_workers"], pin_memory=True,
-                                       generator=torch.Generator().manual_seed(cfg["seed"] + 1),
-                                       worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0))
-        hidden = dann.get("hidden", 256)
-        dom_head = nn.Sequential(nn.Linear(2 * model.backbone.num_features, hidden), nn.GELU(),
-                                 nn.Linear(hidden, 1)).to(dev)
-        opt.add_param_group({"params": list(dom_head.parameters()), "weight_decay": t["weight_decay"],
-                             "lr": t["lr"] * t.get("head_lr_mult", 1.0), "head": True})
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
     sp_start = ({p: p.detach().clone() for p in model.backbone.parameters()} if t.get("sp") else None)
@@ -232,32 +178,9 @@ def main() -> None:
     log, step = [], 0
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
-        start, losses, aux_losses, dom_losses, dom_accs = time.time(), [], [], [], []
+        start, losses, aux_losses = time.time(), [], []
         for x, e, y in train_dl:
             x, e, y = (v.to(dev, non_blocking=True) for v in (x, e, y))
-            if dann:
-                # one forward pass over the training batch and a test batch; the reversal grows from 0 to
-                # `weight` over the run (Ganin's schedule), so the usability head settles before the push
-                xt = next(test_iter)[0].to(dev, non_blocking=True)
-                lam = dann["weight"] * (2 / (1 + math.exp(-10 * step / total)) - 1)
-                with autocast(dev, t["amp"]):
-                    logit, z = model(torch.cat([x, xt]), feats=True)
-                    dom = dom_head(GradReverse.apply(z, lam)).squeeze(1).float()
-                n = len(x)
-                is_test = torch.cat([torch.zeros(n), torch.ones(len(xt))]).to(dev)
-                dom_loss = nn.functional.binary_cross_entropy_with_logits(dom, is_test)
-                loss = main = loss_fn(logit[:n], y)
-                loss = loss + dom_loss          # the head learns at full strength; the backbone gets -lam of it
-                dom_losses.append(dom_loss.item())
-                dom_accs.append(((dom > 0).float() == is_test).float().mean().item())
-                opt.zero_grad(set_to_none=True)
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                opt.step()
-                sched.step()
-                step += 1
-                losses.append(main.item())
-                continue
             # The forward pass in bfloat16 where the GPU supports it (faster,
             # half the memory); the loss in full precision.
             with autocast(dev, t["amp"]):
@@ -291,8 +214,6 @@ def main() -> None:
                "seconds": round(time.time() - start)}
         if aux_losses:
             row["train_aux"] = float(np.mean(aux_losses))
-        if dom_losses:                  # how well the domain head still tells the two sets apart (0.5: not at all)
-            row["dom_loss"], row["dom_acc"] = float(np.mean(dom_losses)), float(np.mean(dom_accs))
         if val_dl is not None:
             row["val_rmse"] = rmse(va[TARGET], predict(final, val_dl, t["amp"]))
         log.append(row)
