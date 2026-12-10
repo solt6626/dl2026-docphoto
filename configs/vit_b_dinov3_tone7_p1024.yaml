@@ -1,0 +1,35 @@
+# configs/vit_b_dinov3_tone7.yaml on a portrait 1024 x 768 canvas instead of the 768 square: the resize cache at
+# full size, so a portrait photo keeps 768 px across (4:3) or 495 (~2.1:1) instead of 576 or 371.
+#   python -m src.train --fold 0 --config configs/vit_b_dinov3_tone7_p1024.yaml --out models/vit_b_dinov3_tone7_p1024
+
+seed: 42
+
+data:
+  raw: data/raw
+  work: data/work/reference
+  cache_size: 1024
+  image_size: [1024, 768]       # height, width: portrait
+
+split:
+  column: group_strict
+  n_folds: 4
+
+model:
+  arch: vit_base_patch16_dinov3.lvd1689m              # timm name; weights come from the Hugging Face hub
+  dropout: 0.0
+  checkpointing: true            # without it batch 8 at 768 px does not fit in 10 GB
+
+train:
+  epochs: 12
+  batch_size: 8
+  lr: 1.5e-5                     # the backbone's rate; the new head learns at head_lr_mult times it
+  head_lr_mult: 10.0
+  weight_decay: 0.05
+  warmup: 0.1
+  max_shift: 16
+  amp: true
+  num_workers: 6
+  tone: 0.7                      # contrast and gamma times exp(+-0.7), brightness +-0.175 (src/data.py tone)
+
+wandb:
+  project: snap-or-retake
